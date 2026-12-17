@@ -44,17 +44,13 @@ IdLapDisplayState displayState;
 #if IDLAP_AKTIF_WS2812
 IdLapRgbStatus rgbStatus;
 IdLapHostLink hostLink;
-int usbTxCapacity = 0;
-
-// Bytes still waiting in the USB TX buffer mean the host is not reading.
-bool usbTxPending() {
-  const int free = Serial.availableForWrite();
-  if (free > usbTxCapacity) usbTxCapacity = free;
-  return free < usbTxCapacity;
-}
+// A nearly full USB TX buffer (256 bytes) means the host stopped reading;
+// leftover bytes after normal traffic stay far below this threshold.
+constexpr int kUsbTxFullFree = 64;
 
 bool timingAppConnected(uint32_t nowMs) {
-  return hostLink.update(nowMs, HWCDC::isPlugged(), usbTxPending());
+  return hostLink.update(nowMs, HWCDC::isPlugged(),
+                         Serial.availableForWrite() < kUsbTxFullFree);
 }
 rmt_obj_t* irRmtObject = nullptr;
 #endif
