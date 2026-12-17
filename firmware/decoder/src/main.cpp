@@ -20,6 +20,7 @@
 #include <IdLapWaktu.h>
 #if IDLAP_AKTIF_WS2812
 #include <HWCDC.h>
+#include <IdLapHostLink.h>
 #include <IdLapRgbStatus.h>
 #include <IdLapRgbLed.h>
 #endif
@@ -42,6 +43,19 @@ IdLapDecoderProtocol serialProtocol;
 IdLapDisplayState displayState;
 #if IDLAP_AKTIF_WS2812
 IdLapRgbStatus rgbStatus;
+IdLapHostLink hostLink;
+int usbTxCapacity = 0;
+
+// Bytes still waiting in the USB TX buffer mean the host is not reading.
+bool usbTxPending() {
+  const int free = Serial.availableForWrite();
+  if (free > usbTxCapacity) usbTxCapacity = free;
+  return free < usbTxCapacity;
+}
+
+bool timingAppConnected(uint32_t nowMs) {
+  return hostLink.update(nowMs, HWCDC::isPlugged(), usbTxPending());
+}
 rmt_obj_t* irRmtObject = nullptr;
 #endif
 #if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
@@ -152,8 +166,12 @@ void serialFrame(const char* frame) {
 void serviceUsb() {
   char reply[32];
   for (uint8_t budget = 0; budget < 64 && Serial.available() > 0; ++budget) {
-    if (serialProtocol.feed(static_cast<char>(Serial.read()), millis(), reply,
-                            sizeof(reply))) serialFrame(reply);
+    if (!serialProtocol.feed(static_cast<char>(Serial.read()), millis(), reply,
+                             sizeof(reply))) continue;
+#if IDLAP_AKTIF_WS2812
+    hostLink.command();
+#endif
+    serialFrame(reply);
   }
 }
 
@@ -171,7 +189,7 @@ void setup() {
   beginIr();
 #if IDLAP_AKTIF_WS2812
   idLapRgbBegin();
-  idLapRgbWrite(rgbStatus.color(millis(), HWCDC::isPlugged()));
+  idLapRgbWrite(rgbStatus.color(millis(), timingAppConnected(millis())));
 #endif
   radioQueue = xQueueCreate(64, sizeof(IncomingPacket));
   if (radioQueue != nullptr) beginRadio();
@@ -220,7 +238,7 @@ void loop() {
   }
   const uint32_t nowMs = millis();
 #if IDLAP_AKTIF_WS2812
-  idLapRgbWrite(rgbStatus.color(nowMs, HWCDC::isPlugged()));
+  idLapRgbWrite(rgbStatus.color(nowMs, timingAppConnected(nowMs)));
 #endif
   // Latch expiration in the producer as well as the worker's snapshot, so an
   // idle device never restarts a stale flash after the full millis() cycle.

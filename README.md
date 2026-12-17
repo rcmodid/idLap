@@ -21,8 +21,8 @@ diagnostik, dan RallyTimer.
 ## Pengembangan
 
 Build/Upload default memakai `c3_decoder_oled`: USB + OLED dengan indikator
-WS2812 terbaru (putih redup saat USB terhubung, merah saat terlepas, dan hijau
-maksimum selama 150 ms saat transponder valid terbaca). Di PlatformIO pilih
+WS2812 terbaru (putih redup saat aplikasi timing terhubung, merah berkedip saat belum, dan hijau
+maksimum selama 200 ms saat transponder valid terbaca). Di PlatformIO pilih
 environment `Default` atau `c3_decoder_oled`, lalu tekan Upload. Perintah CLI
 setara: `pio run -t upload`. Jika memilih environment lain secara eksplisit,
 PlatformIO akan memakai environment tersebut.
