@@ -15,10 +15,22 @@ diagnostik, dan RallyTimer.
 
 - `c3_transponder`
 - `c3_decoder_minimal`
-- `c3_decoder_w5500`
+- `c3_decoder_oled` — USB + OLED + satu WS2812 pada GPIO10 (profil default Upload).
 - `c3_decoder_lengkap`
 
 ## Pengembangan
+
+Build/Upload default memakai `c3_decoder_oled`: USB + OLED dengan indikator
+WS2812 terbaru (putih redup saat USB terhubung, merah saat terlepas, dan hijau
+maksimum selama 150 ms saat transponder valid terbaca). Di PlatformIO pilih
+environment `Default` atau `c3_decoder_oled`, lalu tekan Upload. Perintah CLI
+setara: `pio run -t upload`. Jika memilih environment lain secara eksplisit,
+PlatformIO akan memakai environment tersebut.
+
+Pada workspace VS Code ini juga tersedia task **Upload Decoder USB + OLED +
+WS2812** melalui **Terminal > Run Task**. Task ini menentukan
+`--environment c3_decoder_oled` secara eksplisit sehingga tidak mengikuti pilihan
+environment lain di toolbar. Konfigurasi Debug VS Code dibuat ulang untuk decoder.
 
 Jalankan tes inti:
 
