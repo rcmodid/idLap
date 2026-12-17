@@ -64,13 +64,14 @@ satu LED putih penuh, di luar kebutuhan board dan OLED. Pinout OLED tetap
 SDA GPIO20 dan SCL GPIO21. GPIO10 ini tidak diaktifkan pada profil lain karena
 varian W5500 memakai GPIO10 untuk RESET.
 
-- Merah penuh: tidak ada bus USB host aktif, termasuk adaptor daya/kabel tanpa data.
-- Putih redup (RGB 3,3,3, sekitar 1,2% nilai kanal): terhubung ke bus USB host aktif; aplikasi timing tidak harus dibuka.
-- Hijau penuh: transponder valid, bukan duplikat burst, terbaca; berlangsung 150 ms.
+- Merah berkedip (500 ms nyala / 500 ms mati): aplikasi timing belum terhubung, termasuk
+  saat USB tersambung ke PC tetapi aplikasi belum dibuka/connect, atau daya dari adaptor/kabel tanpa data.
+- Putih redup (RGB 3,3,3, sekitar 1,2% nilai kanal): aplikasi timing terhubung lewat USB.
+- Hijau penuh: transponder valid, bukan duplikat burst, terbaca; berlangsung 200 ms.
   Deteksi berikutnya mengulang durasi dari event terbaru, sehingga event rapat
-  dapat tampak hijau terus sampai 150 ms setelah event terakhir.
+  dapat tampak hijau terus sampai 200 ms setelah event terakhir.
 
-Hijau deteksi dan merah terlepas memakai kanal 255; putih USB memakai kanal 3.
+Hijau deteksi dan merah berkedip terlepas memakai kanal 255; putih USB memakai kanal 3.
 Hijau menggantikan seluruh warna
 USB selama pulsa, lalu kembali ke status USB terbaru. Pergantian koneksi saat
 pulsa tidak memotong atau mencampur hijau. Driver warna memakai `neopixelWrite`
@@ -79,12 +80,16 @@ diinisialisasi lebih dahulu memakai `rmtInit` bawaan Arduino (kanal TX 0), lalu
 NeoPixel memakai allocator yang sama dan mendapatkan kanal TX 1. Tidak ada
 pergantian mode/pin RMT atau SPI untuk LED. IR mengirim frame secara asinkron;
 LED mengirim hanya satu frame 24 bit saat warna berubah (sekitar 30 us).
-Durasi deteksi 150 ms memakai timer, bukan delay. Gate `micros()` menjaga reset
+Durasi deteksi 200 ms memakai timer, bukan delay. Gate `micros()` menjaga reset
 minimal 300 us antarpengiriman. Profil tanpa WS2812 tetap memakai driver IR
 sebelumnya.
 
-Deteksi USB memakai `HWCDC::isPlugged()` berdasarkan aktivitas bus, bukan
-handshake ZRound atau status aplikasi. Host yang suspend dapat terbaca terlepas.
+Status "terhubung" mengikuti aplikasi timing, bukan sekadar bus USB. Putih menyala
+setelah decoder menerima perintah ZRound valid (`%C&`, `%I&`, atau `%F&`) lewat USB.
+Kembali merah bila bus USB hilang (`HWCDC::isPlugged()`), atau bila host berhenti
+membaca output decoder (frame `%T` tertahan di buffer TX) selama 2 detik, misalnya
+port COM ditutup di aplikasi. Setelah itu putih lagi pada handshake berikutnya.
+Host yang suspend dapat terbaca terlepas.
 Jika satu-satunya daya berasal dari USB, mencabut USB mematikan board dan LED;
 merah setelah pencabutan hanya terlihat bila board tetap mendapat daya eksternal
 yang sesuai. Hindari backfeed antara suplai eksternal dan USB.

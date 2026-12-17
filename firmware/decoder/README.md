@@ -22,8 +22,8 @@ atau modul driver dengan masukan aktif HIGH, bukan piezo pasif yang perlu nada P
 
 - `c3_decoder_minimal`: USB CDC native, ZRound Protocol pada 19200 8N1.
 - `c3_decoder_oled`: Decoder USB + OLED SSD1306 I2C 0,96 inci 128x64, tanpa Ethernet.
-  Mendukung satu WS2812 opsional pada **GPIO10 (DIN)**: merah untuk USB host
-  terlepas, putih redup (RGB 3,3,3) untuk tersambung, hijau 150 ms untuk deteksi valid dengan
+  Mendukung satu WS2812 opsional pada **GPIO10 (DIN)**: merah berkedip saat aplikasi
+  timing belum terhubung, putih redup (RGB 3,3,3) setelah aplikasi terhubung, hijau 200 ms untuk deteksi valid dengan
   prioritas penuh dan brightness maksimum. Wiring daya/level shifter serta
   batas deteksi USB dijelaskan di [PINOUT.md](../../docs/PINOUT.md).
 - `c3_decoder_lengkap`: Decoder USB + OLED + W5500 (DHCP), WebSocket dan TCP.
