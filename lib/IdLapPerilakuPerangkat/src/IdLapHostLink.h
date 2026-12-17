@@ -5,13 +5,15 @@
 // Timing-application link, not just USB bus presence. A valid host command
 // (ZRound %C&, %I&, %F&) marks the application connected. Both disconnect
 // signals are debounced so a brief glitch never drops a live connection:
-// - USB bus absent (no SOF) continuously for kUnplugMs.
-// - USB TX buffer nearly full continuously for kStallMs: the host has stopped
-//   reading the periodic %T frames, e.g. the COM port was closed.
+// - USB bus (SOF) absent continuously for kUnplugMs: cable unplugged.
+// - Hardware IN FIFO not taken by the host continuously for kStallMs: the
+//   application closed the COM port, so the host stopped reading. The decoder
+//   sends %T every 500 ms; while the port is open the host takes each packet
+//   within milliseconds.
 class IdLapHostLink {
  public:
   static constexpr uint32_t kUnplugMs = 1000;
-  static constexpr uint32_t kStallMs = 1000;
+  static constexpr uint32_t kStallMs = 1500;
 
   void command() {
     linked_ = true;
@@ -19,10 +21,10 @@ class IdLapHostLink {
     stalled_ = false;
   }
 
-  bool update(uint32_t nowMs, bool usbPlugged, bool txFull) {
+  bool update(uint32_t nowMs, bool usbPlugged, bool inFifoWaiting) {
     if (expired(!usbPlugged, nowMs, &unplugged_, &unpluggedSinceMs_, kUnplugMs))
       linked_ = false;
-    if (expired(txFull, nowMs, &stalled_, &stalledSinceMs_, kStallMs))
+    if (expired(inFifoWaiting, nowMs, &stalled_, &stalledSinceMs_, kStallMs))
       linked_ = false;
     return linked_;
   }

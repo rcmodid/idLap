@@ -20,6 +20,7 @@
 #include <IdLapWaktu.h>
 #if IDLAP_AKTIF_WS2812
 #include <HWCDC.h>
+#include <hal/usb_serial_jtag_ll.h>
 #include <IdLapHostLink.h>
 #include <IdLapRgbStatus.h>
 #include <IdLapRgbLed.h>
@@ -44,13 +45,10 @@ IdLapDisplayState displayState;
 #if IDLAP_AKTIF_WS2812
 IdLapRgbStatus rgbStatus;
 IdLapHostLink hostLink;
-// A nearly full USB TX buffer (256 bytes) means the host stopped reading;
-// leftover bytes after normal traffic stay far below this threshold.
-constexpr int kUsbTxFullFree = 64;
-
 bool timingAppConnected(uint32_t nowMs) {
-  return hostLink.update(nowMs, HWCDC::isPlugged(),
-                         Serial.availableForWrite() < kUsbTxFullFree);
+  // 0 = a packet is committed to the IN FIFO and not yet taken by the host.
+  const bool inFifoWaiting = usb_serial_jtag_ll_txfifo_writable() == 0;
+  return hostLink.update(nowMs, HWCDC::isPlugged(), inFifoWaiting);
 }
 rmt_obj_t* irRmtObject = nullptr;
 #endif
