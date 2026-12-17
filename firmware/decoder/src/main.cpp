@@ -18,6 +18,11 @@
 #include <IdLapPaket.h>
 #include <IdLapPinout.h>
 #include <IdLapWaktu.h>
+#if IDLAP_AKTIF_WS2812
+#include <HWCDC.h>
+#include <IdLapRgbStatus.h>
+#include <IdLapRgbLed.h>
+#endif
 
 namespace {
 constexpr uint8_t kRadioChannel = 11;
@@ -35,6 +40,10 @@ std::atomic<uint32_t> radioDrops{0};
 IdLapDecoder decoder;
 IdLapDecoderProtocol serialProtocol;
 IdLapDisplayState displayState;
+#if IDLAP_AKTIF_WS2812
+IdLapRgbStatus rgbStatus;
+rmt_obj_t* irRmtObject = nullptr;
+#endif
 #if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
 IdLapRadioRssi radioRssi;
 portMUX_TYPE radioRssiMux = portMUX_INITIALIZER_UNLOCKED;
@@ -58,6 +67,7 @@ uint32_t displayUpdatedAtMs = 0;
 uint32_t clockSentAtMs = 0;
 
 void beginIr() {
+#if !IDLAP_AKTIF_WS2812
   rmt_config_t config = RMT_DEFAULT_CONFIG_TX(
       static_cast<gpio_num_t>(idlap_pins::decoderIrOutput), kIrChannel);
   config.clk_div = 80;  // APB 80 MHz -> one tick per microsecond.
@@ -66,6 +76,7 @@ void beginIr() {
   config.tx_config.carrier_duty_percent = 50;
   config.tx_config.idle_output_en = true;
   config.tx_config.idle_level = RMT_IDLE_LEVEL_LOW;
+#endif
   for (uint8_t i = 0; i < 5; ++i) {
     IdLapIntervalIr first = {}, second = {};
     IdLapFrameIr::ambilInterval(i * 2, &first);
@@ -76,8 +87,19 @@ void beginIr() {
     irItems[i].duration1 = hasSecond ? second.durasiUs : 1;
   }
   // Items have static lifetime because asynchronous RMT retains their pointer.
+#if IDLAP_AKTIF_WS2812
+  // Reserve IR first with the SAME HAL allocator used by core NeoPixel.
+  // NeoPixel then receives TX channel 1, with no later reconfiguration.
+  irRmtObject = rmtInit(idlap_pins::decoderIrOutput, RMT_TX_MODE, RMT_MEM_64);
+  constexpr uint32_t carrierTicks = 80000000UL / 38000;
+  irReady = irRmtObject != nullptr &&
+            rmtSetTick(irRmtObject, 1000) == 1000 &&
+            rmtSetCarrier(irRmtObject, true, true,
+                          carrierTicks - carrierTicks / 2, carrierTicks / 2);
+#else
   irReady = rmt_config(&config) == ESP_OK &&
             rmt_driver_install(kIrChannel, 0, 0) == ESP_OK;
+#endif
 }
 
 void queuePacket(const uint8_t* sender, const uint8_t* data, int size,
@@ -147,6 +169,10 @@ void setup() {
   setOutput(idlap_pins::decoderBuzzer, LOW);     // Active buzzer / driver input.
   Serial.begin(19200);
   beginIr();
+#if IDLAP_AKTIF_WS2812
+  idLapRgbBegin();
+  idLapRgbWrite(rgbStatus.color(millis(), HWCDC::isPlugged()));
+#endif
   radioQueue = xQueueCreate(64, sizeof(IncomingPacket));
   if (radioQueue != nullptr) beginRadio();
   idLapNetworkBegin();
@@ -158,7 +184,13 @@ void loop() {
   const int64_t nowUs = esp_timer_get_time();
   if (irReady && nowUs >= nextIrFrameUs &&
       rmt_wait_tx_done(kIrChannel, 0) == ESP_OK) {
-    if (rmt_write_items(kIrChannel, irItems, 5, false) == ESP_OK) {
+#if IDLAP_AKTIF_WS2812
+    static_assert(sizeof(rmt_data_t) == sizeof(rmt_item32_t), "RMT item ABI");
+    const bool queued = rmtWrite(irRmtObject, reinterpret_cast<rmt_data_t*>(irItems), 5);
+#else
+    const bool queued = rmt_write_items(kIrChannel, irItems, 5, false) == ESP_OK;
+#endif
+    if (queued) {
       nextIrFrameUs = nowUs + kFramePeriodUs;
     }
   }
@@ -171,6 +203,9 @@ void loop() {
         incoming.driverTimestampUs, incoming.fallbackTimestampUs);
     if (!decoder.receive(incoming.data, sizeof(incoming.data), timestampUs,
                           millis(), &event)) continue;
+#if IDLAP_AKTIF_WS2812
+    rgbStatus.detect(millis());
+#endif
     serialFrame(event.frame);
     idLapNetworkPublish(event.frame);
     int16_t rssi = incoming.rssi;
@@ -184,6 +219,9 @@ void loop() {
     displayDirty = true;
   }
   const uint32_t nowMs = millis();
+#if IDLAP_AKTIF_WS2812
+  idLapRgbWrite(rgbStatus.color(nowMs, HWCDC::isPlugged()));
+#endif
   // Latch expiration in the producer as well as the worker's snapshot, so an
   // idle device never restarts a stale flash after the full millis() cycle.
   displayState.view(nowMs);

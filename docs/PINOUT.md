@@ -48,6 +48,51 @@ menjalankan pemindaian Wi-Fi.
 LED biru onboard, LED gate, dan buzzer didukung oleh semua varian decoder.
 Hanya paket radio valid yang bukan duplikat burst yang memicu indikator.
 
+## Decoder USB + OLED: indikator WS2812 opsional
+
+Khusus profil `c3_decoder_oled`, satu WS2812/WS2812B RGB memakai **GPIO10**:
+
+| WS2812 | Sambungan |
+| --- | --- |
+| DIN | GPIO10 melalui level shifter 3,3 V ke 5 V (misalnya 74AHCT125), lalu resistor seri 330 ohm |
+| VDD / 5V | Suplai 5 V, bukan pin GPIO atau pin 3V3 |
+| GND | GND bersama ESP32-C3 dan suplai 5 V |
+| DOUT | Tidak disambungkan |
+
+Pasang kapasitor bypass 100 nF dekat LED. Sediakan anggaran hingga 60 mA untuk
+satu LED putih penuh, di luar kebutuhan board dan OLED. Pinout OLED tetap
+SDA GPIO20 dan SCL GPIO21. GPIO10 ini tidak diaktifkan pada profil lain karena
+varian W5500 memakai GPIO10 untuk RESET.
+
+- Merah penuh: tidak ada bus USB host aktif, termasuk adaptor daya/kabel tanpa data.
+- Putih redup (RGB 3,3,3, sekitar 1,2% nilai kanal): terhubung ke bus USB host aktif; aplikasi timing tidak harus dibuka.
+- Hijau penuh: transponder valid, bukan duplikat burst, terbaca; berlangsung 150 ms.
+  Deteksi berikutnya mengulang durasi dari event terbaru, sehingga event rapat
+  dapat tampak hijau terus sampai 150 ms setelah event terakhir.
+
+Hijau deteksi dan merah terlepas memakai kanal 255; putih USB memakai kanal 3.
+Hijau menggantikan seluruh warna
+USB selama pulsa, lalu kembali ke status USB terbaru. Pergantian koneksi saat
+pulsa tidak memotong atau mencampur hijau. Driver warna memakai `neopixelWrite`
+bawaan Arduino yang berhasil pada tes RGB hardware. Pada profil ini, IR
+diinisialisasi lebih dahulu memakai `rmtInit` bawaan Arduino (kanal TX 0), lalu
+NeoPixel memakai allocator yang sama dan mendapatkan kanal TX 1. Tidak ada
+pergantian mode/pin RMT atau SPI untuk LED. IR mengirim frame secara asinkron;
+LED mengirim hanya satu frame 24 bit saat warna berubah (sekitar 30 us).
+Durasi deteksi 150 ms memakai timer, bukan delay. Gate `micros()` menjaga reset
+minimal 300 us antarpengiriman. Profil tanpa WS2812 tetap memakai driver IR
+sebelumnya.
+
+Deteksi USB memakai `HWCDC::isPlugged()` berdasarkan aktivitas bus, bukan
+handshake ZRound atau status aplikasi. Host yang suspend dapat terbaca terlepas.
+Jika satu-satunya daya berasal dari USB, mencabut USB mematikan board dan LED;
+merah setelah pencabutan hanya terlihat bila board tetap mendapat daya eksternal
+yang sesuai. Hindari backfeed antara suplai eksternal dan USB.
+
+Validasi warna, level shifter, cabut/pasang USB dengan daya eksternal, dan
+keterbacaan di bawah matahari pada hardware sebelum digunakan di lintasan.
+Brightness penuh tidak menjamin LED terlihat jelas di semua kondisi outdoor.
+
 ## Decoder USB + OLED + W5500
 
 | Fungsi | GPIO |
