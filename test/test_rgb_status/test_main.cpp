@@ -73,36 +73,36 @@ void test_host_command_connects_until_usb_unplugged_for_debounce() {
   TEST_ASSERT_TRUE(link.update(61000, false, false));
   TEST_ASSERT_FALSE(link.update(61001, false, false));
   TEST_ASSERT_FALSE(link.update(61002, true, false));
+  link.command();  // App reconnects with a new handshake.
+  TEST_ASSERT_TRUE(link.update(61003, true, false));
 }
 
-void test_brief_usb_glitches_keep_connection() {
+void test_brief_glitches_keep_connection() {
   IdLapHostLink link;
   link.command();
   for (uint32_t t = 0; t < 20000; t += 100) {
-    TEST_ASSERT_TRUE(link.update(t, false, false));       // SOF glitch...
-    TEST_ASSERT_TRUE(link.update(t + 50, true, false));   // ...recovers.
+    TEST_ASSERT_TRUE(link.update(t, false, true));       // SOF gap, packet waiting...
+    TEST_ASSERT_TRUE(link.update(t + 50, true, false));  // ...host takes it.
   }
 }
 
-void test_full_tx_buffer_drops_connection_after_stall() {
+void test_port_closed_drops_connection_after_stall() {
   IdLapHostLink link;
   link.command();
   TEST_ASSERT_TRUE(link.update(100, true, true));
-  TEST_ASSERT_TRUE(link.update(150, true, false));  // Drained: stall resets.
-  TEST_ASSERT_TRUE(link.update(200, true, true));
-  TEST_ASSERT_TRUE(link.update(1199, true, true));
-  TEST_ASSERT_FALSE(link.update(1200, true, true));
-  TEST_ASSERT_FALSE(link.update(1300, true, false));
-  link.command();  // App reconnects with a new handshake.
-  TEST_ASSERT_TRUE(link.update(1400, true, true));
+  TEST_ASSERT_TRUE(link.update(1599, true, true));
+  TEST_ASSERT_FALSE(link.update(1600, true, true));
+  TEST_ASSERT_FALSE(link.update(1700, true, false));
+  link.command();  // App reopens the port and sends a handshake.
+  TEST_ASSERT_TRUE(link.update(1800, true, false));
 }
 
-void test_stall_timer_is_wrap_safe() {
+void test_timers_are_wrap_safe() {
   IdLapHostLink link;
   link.command();
   TEST_ASSERT_TRUE(link.update(0xfffffe00U, true, true));
-  TEST_ASSERT_TRUE(link.update(0x000001e7U, true, true));
-  TEST_ASSERT_FALSE(link.update(0x000001e8U, true, true));
+  TEST_ASSERT_TRUE(link.update(0x000003dbU, true, true));
+  TEST_ASSERT_FALSE(link.update(0x000003dcU, true, true));
 }
 
 int main(int, char**) {
@@ -114,8 +114,8 @@ int main(int, char**) {
   RUN_TEST(test_only_accepted_packets_can_retrigger_status);
   RUN_TEST(test_usb_bus_alone_is_not_an_app_connection);
   RUN_TEST(test_host_command_connects_until_usb_unplugged_for_debounce);
-  RUN_TEST(test_brief_usb_glitches_keep_connection);
-  RUN_TEST(test_full_tx_buffer_drops_connection_after_stall);
-  RUN_TEST(test_stall_timer_is_wrap_safe);
+  RUN_TEST(test_brief_glitches_keep_connection);
+  RUN_TEST(test_port_closed_drops_connection_after_stall);
+  RUN_TEST(test_timers_are_wrap_safe);
   return UNITY_END();
 }

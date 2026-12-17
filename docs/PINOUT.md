@@ -87,10 +87,11 @@ sebelumnya.
 Status "terhubung" mengikuti aplikasi timing, bukan sekadar bus USB. Putih menyala
 setelah decoder menerima perintah ZRound valid (`%C&`, `%I&`, atau `%F&`) lewat USB.
 Kembali merah bila bus USB hilang (`HWCDC::isPlugged()`) terus-menerus selama 1 detik,
-atau bila buffer TX USB hampir penuh terus-menerus selama 1 detik karena host berhenti
-membaca output decoder, misalnya port COM ditutup di aplikasi. Buffer 256 byte terisi
-frame `%T` sekitar 8 detik, jadi merah muncul sekitar 9 detik setelah port ditutup.
-Gangguan sesaat tidak memutus status. Setelah itu putih lagi pada handshake berikutnya.
+atau bila paket di FIFO IN hardware USB tidak diambil host terus-menerus selama
+1,5 detik (`serial_in_ep_data_free` tetap 0). Decoder mengirim `%T` tiap 500 ms; saat
+port COM terbuka host mengambilnya dalam hitungan milidetik, sedangkan setelah
+aplikasi disconnect/menutup port host berhenti mengambil data. Gangguan sesaat tidak
+memutus status. Setelah merah, putih lagi pada handshake berikutnya.
 Host yang suspend dapat terbaca terlepas.
 Jika satu-satunya daya berasal dari USB, mencabut USB mematikan board dan LED;
 merah setelah pencabutan hanya terlihat bila board tetap mendapat daya eksternal
