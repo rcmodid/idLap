@@ -64,20 +64,20 @@ satu LED putih penuh, di luar kebutuhan board dan OLED. Pinout OLED tetap
 SDA GPIO20 dan SCL GPIO21. GPIO10 ini tidak diaktifkan pada profil lain karena
 varian W5500 memakai GPIO10 untuk RESET.
 
-- Merah berkedip (500 ms nyala / 500 ms mati): aplikasi timing belum terhubung, termasuk
+- Merah redup (RGB 16,0,0) berkedip (500 ms nyala / 500 ms mati): aplikasi timing belum terhubung, termasuk
   saat USB tersambung ke PC tetapi aplikasi belum dibuka/connect, atau daya dari adaptor/kabel tanpa data.
 - Putih redup (RGB 3,3,3, sekitar 1,2% nilai kanal): aplikasi timing terhubung lewat USB.
 - Hijau penuh: transponder valid, bukan duplikat burst, terbaca; berlangsung 200 ms.
   Deteksi berikutnya mengulang durasi dari event terbaru, sehingga event rapat
   dapat tampak hijau terus sampai 200 ms setelah event terakhir.
 
-Hijau deteksi dan merah berkedip terlepas memakai kanal 255; putih USB memakai kanal 3.
+Hanya hijau deteksi memakai kanal 255; merah memakai kanal 16 dan putih USB memakai kanal 3.
 Hijau menggantikan seluruh warna
 USB selama pulsa, lalu kembali ke status USB terbaru. Pergantian koneksi saat
-pulsa tidak memotong atau mencampur hijau. Driver warna memakai `neopixelWrite`
-bawaan Arduino yang berhasil pada tes RGB hardware. Pada profil ini, IR
-diinisialisasi lebih dahulu memakai `rmtInit` bawaan Arduino (kanal TX 0), lalu
-NeoPixel memakai allocator yang sama dan mendapatkan kanal TX 1. Tidak ada
+pulsa tidak memotong atau mencampur hijau. Driver warna memakai timing pulsa WS2812 Arduino
+dengan pengiriman RMT asinkron. Pada profil ini, IR diinisialisasi lebih dahulu
+memakai `rmtInit` bawaan Arduino (kanal TX 0), lalu RGB memakai allocator yang sama
+dan mendapatkan kanal TX 1. Tidak ada
 pergantian mode/pin RMT atau SPI untuk LED. IR mengirim frame secara asinkron;
 LED mengirim hanya satu frame 24 bit saat warna berubah (sekitar 30 us).
 Durasi deteksi 200 ms memakai timer, bukan delay. Gate `micros()` menjaga reset
@@ -86,12 +86,13 @@ sebelumnya.
 
 Status "terhubung" mengikuti aplikasi timing, bukan sekadar bus USB. Putih menyala
 setelah decoder menerima perintah ZRound valid (`%C&`, `%I&`, atau `%F&`) lewat USB.
-Kembali merah bila bus USB hilang (`HWCDC::isPlugged()`) terus-menerus selama 1 detik,
-atau bila paket di FIFO IN hardware USB tidak diambil host terus-menerus selama
-1,5 detik (`serial_in_ep_data_free` tetap 0). Decoder mengirim `%T` tiap 500 ms; saat
-port COM terbuka host mengambilnya dalam hitungan milidetik, sedangkan setelah
-aplikasi disconnect/menutup port host berhenti mengambil data. Gangguan sesaat tidak
-memutus status. Setelah merah, putih lagi pada handshake berikutnya.
+Koneksi kembali merah bila bus USB hilang (`HWCDC::isPlugged()`) selama 1 detik
+atau tidak ada aktivitas pengiriman payload USB selama 3 detik. Decoder mengirim
+`%T` tiap 500 ms dan mencatat progres lewat event TX HWCDC. Jika transfer kembali
+berjalan, LED kembali putih tanpa handshake ulang selama sesi USB masih ada.
+Setelah bus USB terlepas, handshake baru diperlukan. Karena USB CDC native tidak
+menyediakan status aplikasi COM secara langsung, penutupan port terdeteksi jika
+host berhenti mengambil data.
 Host yang suspend dapat terbaca terlepas.
 Jika satu-satunya daya berasal dari USB, mencabut USB mematikan board dan LED;
 merah setelah pencabutan hanya terlihat bila board tetap mendapat daya eksternal

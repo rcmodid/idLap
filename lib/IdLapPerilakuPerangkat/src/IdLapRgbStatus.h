@@ -19,7 +19,7 @@ class IdLapRgbStatus {
     if (detecting_) return 0x00ff00;
     if (appConnected) return 0x030303;  // Dim white: timing app connected.
     // Red blink, 500 ms on / 500 ms off, until the timing app connects.
-    return nowMs % (2 * kBlinkHalfMs) < kBlinkHalfMs ? 0xff0000 : 0x000000;
+    return nowMs % (2 * kBlinkHalfMs) < kBlinkHalfMs ? 0x100000 : 0x000000;
   }
 
  private:

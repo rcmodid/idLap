@@ -13,6 +13,7 @@
 
 #include "IdLapPinout.h"
 #include "IdLapVersion.h"
+#include "IdLapBootLogo.h"
 
 namespace {
 struct Snapshot {
@@ -28,6 +29,20 @@ std::atomic<bool> ready{false};
 bool acknowledges(uint8_t address) {
   Wire.beginTransmission(address);
   return Wire.endTransmission() == 0;
+}
+
+void drawBootScreen(Adafruit_SSD1306& display) {
+  display.clearDisplay();
+  display.drawBitmap(0, 3, kBootLogo, kBootLogoWidth, kBootLogoHeight,
+                     SSD1306_WHITE);
+  display.setFont(nullptr);
+  display.setTextSize(1);
+  display.setTextColor(SSD1306_WHITE);
+  display.setCursor(7, 44);
+  display.print(F("Open RC Transponder"));
+  display.setCursor(31, 55);
+  display.print(F("by rcmod.id"));
+  display.display();
 }
 
 void drawRaceDisplay(Adafruit_SSD1306& display, const Snapshot& current,
@@ -113,6 +128,10 @@ void displayWorker(void* argument) {
   display.setTextSize(1);
   display.setTextColor(SSD1306_WHITE);
   display.setTextWrap(false);
+  drawBootScreen(display);
+  ready.store(true);
+  // The OLED has its own task; USB, radio and IR continue during the splash.
+  vTaskDelay(pdMS_TO_TICKS(1500));
   for (;;) {
     // One queue slot means a busy decoder replaces stale status, never builds
     // a backlog. A disconnected panel disables only this optional worker.

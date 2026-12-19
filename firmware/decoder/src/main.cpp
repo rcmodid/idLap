@@ -18,9 +18,9 @@
 #include <IdLapPaket.h>
 #include <IdLapPinout.h>
 #include <IdLapWaktu.h>
+#include <RadioNoise.h>
 #if IDLAP_AKTIF_WS2812
 #include <HWCDC.h>
-#include <hal/usb_serial_jtag_ll.h>
 #include <IdLapHostLink.h>
 #include <IdLapRgbStatus.h>
 #include <IdLapRgbLed.h>
@@ -42,32 +42,47 @@ std::atomic<uint32_t> radioDrops{0};
 IdLapDecoder decoder;
 IdLapDecoderProtocol serialProtocol;
 IdLapDisplayState displayState;
+RadioNoise radioNoise;
+portMUX_TYPE radioNoiseMux = portMUX_INITIALIZER_UNLOCKED;
 #if IDLAP_AKTIF_WS2812
 IdLapRgbStatus rgbStatus;
 IdLapHostLink hostLink;
+std::atomic<bool> usbTxProgress{false};
+
+void onUsbTx(void*, esp_event_base_t, int32_t, void*) {
+  // HWCDC posts after moving a payload to the hardware IN FIFO; successive
+  // events show that the host is taking packets, even if polling misses the
+  // brief interval between transfers.
+  usbTxProgress.store(true);
+}
+
 bool timingAppConnected(uint32_t nowMs) {
-  // 0 = a packet is committed to the IN FIFO and not yet taken by the host.
-  const bool inFifoWaiting = usb_serial_jtag_ll_txfifo_writable() == 0;
-  return hostLink.update(nowMs, HWCDC::isPlugged(), inFifoWaiting);
+  return hostLink.update(nowMs, HWCDC::isPlugged(), usbTxProgress.exchange(false));
 }
 rmt_obj_t* irRmtObject = nullptr;
 #endif
 #if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
 IdLapRadioRssi radioRssi;
 portMUX_TYPE radioRssiMux = portMUX_INITIALIZER_UNLOCKED;
+#endif
 
 void onRadioMetadata(void* buffer, wifi_promiscuous_pkt_type_t type) {
-  if (!buffer || type != WIFI_PKT_MGMT) return;
+  if (!buffer) return;
   const auto* packet = static_cast<const wifi_promiscuous_pkt_t*>(buffer);
-  if (packet->rx_ctrl.rx_state != 0) return;
+  if (packet->rx_ctrl.channel != kRadioChannel || packet->rx_ctrl.rx_state != 0) return;
+  portENTER_CRITICAL(&radioNoiseMux);
+  radioNoise.record(packet->rx_ctrl.noise_floor);
+  portEXIT_CRITICAL(&radioNoiseMux);
+#if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
+  if (type != WIFI_PKT_MGMT) return;
   const int64_t nowUs = esp_timer_get_time();
   // Fixed copy only: no allocation, Serial, I2C, or packet acceptance here.
   portENTER_CRITICAL(&radioRssiMux);
   radioRssi.capture(packet->payload, packet->rx_ctrl.sig_len,
                     packet->rx_ctrl.rssi, nowUs);
   portEXIT_CRITICAL(&radioRssiMux);
-}
 #endif
+}
 rmt_item32_t irItems[5] = {};
 bool irReady = false;
 int64_t nextIrFrameUs = 0;
@@ -96,8 +111,8 @@ void beginIr() {
   }
   // Items have static lifetime because asynchronous RMT retains their pointer.
 #if IDLAP_AKTIF_WS2812
-  // Reserve IR first with the SAME HAL allocator used by core NeoPixel.
-  // NeoPixel then receives TX channel 1, with no later reconfiguration.
+  // Reserve IR first with the HAL allocator used by the RGB driver.
+  // RGB then receives TX channel 1, with no later reconfiguration.
   irRmtObject = rmtInit(idlap_pins::decoderIrOutput, RMT_TX_MODE, RMT_MEM_64);
   constexpr uint32_t carrierTicks = 80000000UL / 38000;
   irReady = irRmtObject != nullptr &&
@@ -139,14 +154,12 @@ void beginRadio() {
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_channel(kRadioChannel, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() == ESP_OK) esp_now_register_recv_cb(onReceive);
-#if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
   wifi_promiscuous_filter_t filter = {};
-  filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT;
+  filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA;
   if (esp_wifi_set_promiscuous_filter(&filter) == ESP_OK &&
       esp_wifi_set_promiscuous_rx_cb(onRadioMetadata) == ESP_OK) {
     esp_wifi_set_promiscuous(true);
   }
-#endif
 }
 
 void serialFrame(const char* frame) {
@@ -163,7 +176,7 @@ void serviceUsb() {
     if (!serialProtocol.feed(static_cast<char>(Serial.read()), millis(), reply,
                              sizeof(reply))) continue;
 #if IDLAP_AKTIF_WS2812
-    hostLink.command();
+    hostLink.command(millis());
 #endif
     serialFrame(reply);
   }
@@ -180,6 +193,9 @@ void setup() {
   setOutput(idlap_pins::decoderDetectionLed, LOW);
   setOutput(idlap_pins::decoderBuzzer, LOW);     // Active buzzer / driver input.
   Serial.begin(19200);
+#if IDLAP_AKTIF_WS2812
+  Serial.onEvent(ARDUINO_HW_CDC_TX_EVENT, onUsbTx);
+#endif
   beginIr();
 #if IDLAP_AKTIF_WS2812
   idLapRgbBegin();
@@ -248,6 +264,18 @@ void loop() {
     snprintf(frame, sizeof(frame), "%%T%lX&", static_cast<unsigned long>(nowMs));
     serialFrame(frame);
     idLapNetworkPublish(frame);
+  }
+  if (radioNoise.due(nowMs)) {
+    uint8_t level;
+    portENTER_CRITICAL(&radioNoiseMux);
+    const bool ready = radioNoise.take(nowMs, &level);
+    portEXIT_CRITICAL(&radioNoiseMux);
+    if (ready) {
+      char frame[7];
+      snprintf(frame, sizeof(frame), "%%N%03u&", static_cast<unsigned>(level));
+      serialFrame(frame);
+      idLapNetworkPublish(frame);
+    }
   }
   if (displayDirty || static_cast<uint32_t>(nowMs - displayUpdatedAtMs) >= 100) {
     displayUpdatedAtMs = nowMs;
