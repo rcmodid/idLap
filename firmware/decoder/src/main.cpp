@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include <IdLapDecoder.h>
+#include <IdLapDecoderBle.h>
 #include <IdLapDecoderProtocol.h>
 #include <IdLapDecoderNetwork.h>
 #include <IdLapDecoderDisplay.h>
@@ -182,6 +183,29 @@ void serviceUsb() {
   }
 }
 
+void serviceBle() {
+  static IdLapDecoderProtocol bleProtocol;
+  static uint32_t lastSession;
+  uint32_t session = 0;
+  char data[64], reply[32];
+  const size_t size = idLapBleRead(data, sizeof(data), session);
+  if (lastSession != session) {
+    bleProtocol = IdLapDecoderProtocol{};
+    lastSession = session;
+  }
+  for (size_t i = 0; i < size; ++i) {
+    if (bleProtocol.feed(data[i], millis(), reply, sizeof(reply))) {
+      idLapBleReply(reply, session);
+    }
+  }
+}
+
+void publishFrame(const char* frame) {
+  serialFrame(frame);
+  idLapBlePublish(frame);
+  idLapNetworkPublish(frame);
+}
+
 void setOutput(uint8_t pin, uint8_t initialLevel) {
   digitalWrite(pin, initialLevel);
   pinMode(pin, OUTPUT);
@@ -203,6 +227,7 @@ void setup() {
 #endif
   radioQueue = xQueueCreate(64, sizeof(IncomingPacket));
   if (radioQueue != nullptr) beginRadio();
+  idLapBleBegin();
   idLapNetworkBegin();
   idLapDisplayBegin();
 }
@@ -223,6 +248,7 @@ void loop() {
     }
   }
   serviceUsb();
+  serviceBle();
   IncomingPacket incoming = {};
   for (uint8_t budget = 0; radioQueue != nullptr && budget < 16 &&
        xQueueReceive(radioQueue, &incoming, 0) == pdTRUE; ++budget) {
@@ -234,8 +260,7 @@ void loop() {
 #if IDLAP_AKTIF_WS2812
     rgbStatus.detect(millis());
 #endif
-    serialFrame(event.frame);
-    idLapNetworkPublish(event.frame);
+    publishFrame(event.frame);
     int16_t rssi = incoming.rssi;
 #if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
     portENTER_CRITICAL(&radioRssiMux);
@@ -262,8 +287,7 @@ void loop() {
     clockSentAtMs = nowMs;
     char frame[16];
     snprintf(frame, sizeof(frame), "%%T%lX&", static_cast<unsigned long>(nowMs));
-    serialFrame(frame);
-    idLapNetworkPublish(frame);
+    publishFrame(frame);
   }
   if (radioNoise.due(nowMs)) {
     uint8_t level;
@@ -273,8 +297,7 @@ void loop() {
     if (ready) {
       char frame[7];
       snprintf(frame, sizeof(frame), "%%N%03u&", static_cast<unsigned>(level));
-      serialFrame(frame);
-      idLapNetworkPublish(frame);
+      publishFrame(frame);
     }
   }
   if (displayDirty || static_cast<uint32_t>(nowMs - displayUpdatedAtMs) >= 100) {

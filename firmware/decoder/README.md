@@ -49,6 +49,31 @@ dan fungsi deteksi tetap berjalan. Clock tidak disinkronkan ke internet/NTP.
 - Browser dapat memerlukan izin akses jaringan lokal. Pembatasan mixed content
   atau akses LAN bergantung pada browser dan kebijakannya.
 
+### BLE serial (semua varian decoder)
+
+Gunakan Chrome atau Edge yang mendukung Web Bluetooth, dari halaman HTTPS atau
+localhost. Pilih `idLap-Decoder-XXXX` (empat digit heksadesimal kapital terakhir
+MAC Wi-Fi decoder, misalnya `idLap-Decoder-A1B2`). Browser dapat memfilter
+perangkat memakai UUID Nordic UART Service yang ada di paket advertising.
+
+| GATT | UUID | Arah dan operasi |
+| --- | --- | --- |
+| Nordic UART Service | `6E400001-B5A3-F393-E0A9-E50E24DCCA9E` | Filter layanan |
+| RX | `6E400002-B5A3-F393-E0A9-E50E24DCCA9E` | Browser → decoder, write dengan atau tanpa respons GATT |
+| TX | `6E400003-B5A3-F393-E0A9-E50E24DCCA9E` | Decoder → browser, notify |
+
+Aktifkan notifikasi TX sebelum menulis ke RX. Protokol ASCII identik dengan USB
+CDC, tanpa PIN. Misalnya, kirim `%C&` untuk menerima `%A&%T<waktu ms hex>&`.
+Decoder juga menyiarkan lap `%L...&`, clock `%T...&` setiap 500 ms, dan noise
+`%N...&`. Gabungkan byte notifikasi sesuai urutan dan baca sampai karakter `&`
+untuk setiap frame. Satu notifikasi dapat berisi sebagian frame atau beberapa
+frame. Setelah koneksi terputus, sambungkan kembali dan aktifkan notifikasi TX
+lagi.
+
+BLE dan ESP-NOW kanal 11 berbagi radio 2,4 GHz. Saat validasi di lintasan,
+bandingkan jumlah lap di USB dan BLE dengan jumlah lintasan aktual, termasuk
+saat tablet sedang mencari perangkat, menerima notifikasi, dan menyambung ulang.
+
 ### OLED race display (dua varian OLED)
 
 SSD1306 I2C 0,96 inci 128x64: SDA=GPIO20, SCL=GPIO21; VCC dan pull-up 3,3 V.
