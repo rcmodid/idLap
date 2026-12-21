@@ -1,0 +1,14 @@
+{
+	"folders": [
+		{
+			"path": "../../Documents/PlatformIO/Projects/RCMOD_GATE_ZROUND"
+		},
+		{
+			"path": "."
+		},
+		{
+			"path": "../rcmod-web"
+		}
+	],
+	"settings": {}
+}
