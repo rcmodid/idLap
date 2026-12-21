@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "IdLapPaket.h"
+#include <IdLapVersion.h>
 
 namespace {
 constexpr uint8_t kKanalMinimum = 1;
@@ -82,7 +83,8 @@ bool idLapJalankanPerintah(const char* perintah, IdLapKonfigurasi* pengaturan,
     return true;
   }
   if (strcmp(perintah, "VERSI") == 0) {
-    jawab(jawaban, ukuranJawaban, "IDLAP V1");
+    jawab(jawaban, ukuranJawaban, "IDLAP V1 FW=" IDLAP_TRANSPONDER_FIRMWARE_VERSION
+                                    " DATE=" IDLAP_TRANSPONDER_RELEASE_DATE);
     return true;
   }
   jawab(jawaban, ukuranJawaban, "PERINTAH TIDAK DIKENAL");

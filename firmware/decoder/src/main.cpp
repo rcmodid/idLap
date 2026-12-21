@@ -10,6 +10,7 @@
 #include <atomic>
 
 #include <IdLapDecoder.h>
+#include <IdLapAckScheduler.h>
 #include <IdLapDecoderProtocol.h>
 #include <IdLapDecoderNetwork.h>
 #include <IdLapDecoderDisplay.h>
@@ -19,9 +20,11 @@
 #include <IdLapPinout.h>
 #include <IdLapWaktu.h>
 #include <RadioNoise.h>
-#if IDLAP_AKTIF_WS2812
+#include <IdLapTransportSession.h>
+#include <IdLapDecoderBluetooth.h>
 #include <HWCDC.h>
 #include <IdLapHostLink.h>
+#if IDLAP_AKTIF_WS2812
 #include <IdLapRgbStatus.h>
 #include <IdLapRgbLed.h>
 #endif
@@ -38,15 +41,19 @@ struct IncomingPacket {
   int64_t fallbackTimestampUs;
 };
 QueueHandle_t radioQueue = nullptr;
+IdLapAckScheduler radioAcks;
+bool radioAckReady = false;
+std::atomic<uint32_t> lastRadioRxMs{0};
+constexpr uint8_t kRadioBroadcast[6] = {255, 255, 255, 255, 255, 255};
+std::atomic<bool> radioAckComplete{true};
 std::atomic<uint32_t> radioDrops{0};
 IdLapDecoder decoder;
 IdLapDecoderProtocol serialProtocol;
 IdLapDisplayState displayState;
 RadioNoise radioNoise;
 portMUX_TYPE radioNoiseMux = portMUX_INITIALIZER_UNLOCKED;
-#if IDLAP_AKTIF_WS2812
-IdLapRgbStatus rgbStatus;
 IdLapHostLink hostLink;
+uint32_t usbSession = 0;
 std::atomic<bool> usbTxProgress{false};
 
 void onUsbTx(void*, esp_event_base_t, int32_t, void*) {
@@ -56,15 +63,27 @@ void onUsbTx(void*, esp_event_base_t, int32_t, void*) {
   usbTxProgress.store(true);
 }
 
-bool timingAppConnected(uint32_t nowMs) {
-  return hostLink.update(nowMs, HWCDC::isPlugged(), usbTxProgress.exchange(false));
+void serviceUsbConnection(uint32_t nowMs) {
+  const bool active = hostLink.update(nowMs, HWCDC::isPlugged(), usbTxProgress.exchange(false));
+  if (usbSession != 0 && !active) {
+    idLapTransportSession.release(usbSession);
+    usbSession = 0;
+    hostLink = IdLapHostLink{};
+    serialProtocol = IdLapDecoderProtocol{};
+  }
 }
+#if IDLAP_AKTIF_WS2812
+IdLapRgbStatus rgbStatus;
 rmt_obj_t* irRmtObject = nullptr;
 #endif
-#if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
+#if ESP_IDF_VERSION_MAJOR < 5
 IdLapRadioRssi radioRssi;
 portMUX_TYPE radioRssiMux = portMUX_INITIALIZER_UNLOCKED;
 #endif
+
+void queuePacket(const uint8_t* sender, const uint8_t* data, int size,
+                 uint32_t driverTimestampUs, int16_t rssi,
+                 int64_t fallbackTimestampUs = -1);
 
 void onRadioMetadata(void* buffer, wifi_promiscuous_pkt_type_t type) {
   if (!buffer) return;
@@ -73,14 +92,20 @@ void onRadioMetadata(void* buffer, wifi_promiscuous_pkt_type_t type) {
   portENTER_CRITICAL(&radioNoiseMux);
   radioNoise.record(packet->rx_ctrl.noise_floor);
   portEXIT_CRITICAL(&radioNoiseMux);
-#if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
+#if ESP_IDF_VERSION_MAJOR < 5
   if (type != WIFI_PKT_MGMT) return;
   const int64_t nowUs = esp_timer_get_time();
-  // Fixed copy only: no allocation, Serial, I2C, or packet acceptance here.
+  // Preserve the raw reception when the ESP-NOW callback does not deliver it.
+  // Both paths enter the same validated/deduplicated decoder in the main loop.
+  IdLapRadioBroadcast broadcast{};
   portENTER_CRITICAL(&radioRssiMux);
   radioRssi.capture(packet->payload, packet->rx_ctrl.sig_len,
-                    packet->rx_ctrl.rssi, nowUs);
+                    packet->rx_ctrl.rssi, nowUs, &broadcast);
   portEXIT_CRITICAL(&radioRssiMux);
+  if (broadcast.payload) {
+    queuePacket(broadcast.sender, broadcast.payload, IDLAP_UKURAN_PAKET,
+                0, packet->rx_ctrl.rssi, nowUs);
+  }
 #endif
 }
 rmt_item32_t irItems[5] = {};
@@ -126,14 +151,16 @@ void beginIr() {
 }
 
 void queuePacket(const uint8_t* sender, const uint8_t* data, int size,
-                  uint32_t driverTimestampUs, int16_t rssi) {
-  if (data == nullptr || size != IDLAP_UKURAN_PAKET || radioQueue == nullptr) return;
+                  uint32_t driverTimestampUs, int16_t rssi, int64_t fallbackTimestampUs) {
+  if (data == nullptr || size != IDLAP_UKURAN_PAKET || radioQueue == nullptr ||
+      data[3] == IDLAP_TIPE_ACK_LINTASAN) return;
+  lastRadioRxMs.store(millis());
   IncomingPacket packet = {};
   memcpy(packet.data, data, sizeof(packet.data));
   if (sender) memcpy(packet.sender, sender, sizeof(packet.sender));
   packet.rssi = rssi;
   packet.driverTimestampUs = driverTimestampUs;
-  packet.fallbackTimestampUs = esp_timer_get_time();
+  packet.fallbackTimestampUs = fallbackTimestampUs >= 0 ? fallbackTimestampUs : esp_timer_get_time();
   if (xQueueSend(radioQueue, &packet, 0) != pdTRUE) radioDrops.fetch_add(1);
 }
 
@@ -149,17 +176,56 @@ void onReceive(const uint8_t* sender, const uint8_t* data, int size) {
 }
 #endif
 
-void beginRadio() {
+void onRadioAckSent(const uint8_t*, esp_now_send_status_t) {
+  radioAckComplete.store(true);
+}
+
+void queueRadioAck(const IdLapPaketV1& packet, uint32_t nowMs) {
+  if (radioAckReady) radioAcks.request(packet, nowMs);
+}
+
+void serviceRadioAck() {
+  if (!radioAckReady || !radioAckComplete.load() || !radioQueue) return;
+  uint8_t frame[IDLAP_UKURAN_PAKET];
+  const uint32_t lastRxMs = lastRadioRxMs.load();
+  const uint32_t nowMs = millis();
+  if (!radioAcks.take(nowMs, lastRxMs,
+                      uxQueueMessagesWaiting(radioQueue) != 0, frame)) return;
+  // The radio can still receive after the queue check. Give incoming frames
+  // priority in software, and rely on the driver's asynchronous TX API.
+  radioAckComplete.store(false);
+  if (esp_now_send(kRadioBroadcast, frame, sizeof(frame)) != ESP_OK)
+    radioAckComplete.store(true);
+}
+
+bool beginRadio() {
   WiFi.mode(WIFI_STA);
-  esp_wifi_set_ps(WIFI_PS_NONE);
+  // ESP32-C3 coexistence aborts when Bluetooth is enabled while Wi-Fi
+  // uses WIFI_PS_NONE. Keep the required minimum modem sleep setting.
+  // The ESP-NOW station is not associated with an access point.
+  const bool coexReady = esp_wifi_set_ps(WIFI_PS_MIN_MODEM) == ESP_OK;
   esp_wifi_set_channel(kRadioChannel, WIFI_SECOND_CHAN_NONE);
-  if (esp_now_init() == ESP_OK) esp_now_register_recv_cb(onReceive);
+  if (esp_now_init() == ESP_OK) {
+    esp_now_register_recv_cb(onReceive);
+    esp_now_peer_info_t peer{};
+    memcpy(peer.peer_addr, kRadioBroadcast, sizeof(kRadioBroadcast));
+    peer.channel = kRadioChannel;
+    peer.ifidx = WIFI_IF_STA;
+    if (esp_now_add_peer(&peer) == ESP_OK && esp_now_register_send_cb(onRadioAckSent) == ESP_OK) {
+      radioAckReady = true;
+    }
+  }
   wifi_promiscuous_filter_t filter = {};
   filter.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT | WIFI_PROMIS_FILTER_MASK_DATA;
   if (esp_wifi_set_promiscuous_filter(&filter) == ESP_OK &&
       esp_wifi_set_promiscuous_rx_cb(onRadioMetadata) == ESP_OK) {
     esp_wifi_set_promiscuous(true);
   }
+  // Keep the receiver powered for the lifetime of the gate, including when
+  // disconnected from an access point. Do not set WIFI_PS_NONE: the BLE
+  // coexistence driver requires modem sleep to remain logically enabled.
+  esp_wifi_force_wakeup_acquire();
+  return coexReady;
 }
 
 void serialFrame(const char* frame) {
@@ -175,10 +241,25 @@ void serviceUsb() {
   for (uint8_t budget = 0; budget < 64 && Serial.available() > 0; ++budget) {
     if (!serialProtocol.feed(static_cast<char>(Serial.read()), millis(), reply,
                              sizeof(reply))) continue;
-#if IDLAP_AKTIF_WS2812
+    if (!idLapTransportSession.owns(usbSession)) {
+      if (serialProtocol.lastCommand() == 'F') continue;
+      usbSession = idLapTransportSession.claim(IdLapTransport::Usb);
+      if (usbSession == 0) continue;
+      usbTxProgress.store(false);
+    }
     hostLink.command(millis());
-#endif
     serialFrame(reply);
+  }
+}
+
+void publishFrame(const char* frame) {
+  const uint32_t session = idLapTransportSession.current();
+  switch (IdLapTransportSession::mode(session)) {
+    case IdLapTransport::Usb: serialFrame(frame); break;
+    case IdLapTransport::Bluetooth: idLapBluetoothPublish(frame, session); break;
+    case IdLapTransport::WebSocket:
+    case IdLapTransport::Tcp: idLapNetworkPublish(frame, session); break;
+    default: break;
   }
 }
 
@@ -193,16 +274,15 @@ void setup() {
   setOutput(idlap_pins::decoderDetectionLed, LOW);
   setOutput(idlap_pins::decoderBuzzer, LOW);     // Active buzzer / driver input.
   Serial.begin(19200);
-#if IDLAP_AKTIF_WS2812
+  Serial.setTxTimeoutMs(0);
   Serial.onEvent(ARDUINO_HW_CDC_TX_EVENT, onUsbTx);
-#endif
   beginIr();
 #if IDLAP_AKTIF_WS2812
   idLapRgbBegin();
-  idLapRgbWrite(rgbStatus.color(millis(), timingAppConnected(millis())));
+  idLapRgbWrite(rgbStatus.color(millis(), IdLapTransport::None));
 #endif
-  radioQueue = xQueueCreate(64, sizeof(IncomingPacket));
-  if (radioQueue != nullptr) beginRadio();
+  radioQueue = xQueueCreate(128, sizeof(IncomingPacket));
+  if (radioQueue != nullptr && beginRadio()) idLapBluetoothBegin();
   idLapNetworkBegin();
   idLapDisplayBegin();
 }
@@ -222,6 +302,7 @@ void loop() {
       nextIrFrameUs = nowUs + kFramePeriodUs;
     }
   }
+  serviceUsbConnection(millis());
   serviceUsb();
   IncomingPacket incoming = {};
   for (uint8_t budget = 0; radioQueue != nullptr && budget < 16 &&
@@ -229,26 +310,34 @@ void loop() {
     IdLapDecoderEvent event;
     const int64_t timestampUs = idLapPilihWaktuTerimaUs(
         incoming.driverTimestampUs, incoming.fallbackTimestampUs);
-    if (!decoder.receive(incoming.data, sizeof(incoming.data), timestampUs,
-                          millis(), &event)) continue;
+    IdLapPaketV1 received{};
+    const uint32_t receivedAtMs = millis();
+    const bool accepted = decoder.receive(incoming.data, sizeof(incoming.data), timestampUs,
+                                          receivedAtMs, &event, &received);
+    if (accepted || received.tipe == IDLAP_TIPE_ULANG_LINTASAN)
+      queueRadioAck(received, receivedAtMs);
+    if (!accepted) continue;
 #if IDLAP_AKTIF_WS2812
     rgbStatus.detect(millis());
 #endif
-    serialFrame(event.frame);
-    idLapNetworkPublish(event.frame);
+    publishFrame(event.frame);
     int16_t rssi = incoming.rssi;
 #if IDLAP_AKTIF_OLED && ESP_IDF_VERSION_MAJOR < 5
-    portENTER_CRITICAL(&radioRssiMux);
-    rssi = radioRssi.find(incoming.sender, incoming.data,
-                          sizeof(incoming.data), incoming.fallbackTimestampUs);
-    portEXIT_CRITICAL(&radioRssiMux);
+    if (rssi == 127) {
+      portENTER_CRITICAL(&radioRssiMux);
+      rssi = radioRssi.find(incoming.sender, incoming.data,
+                            sizeof(incoming.data), incoming.fallbackTimestampUs);
+      portEXIT_CRITICAL(&radioRssiMux);
+    }
 #endif
-    displayState.accept(event.id, timestampUs, millis(), rssi);
+    displayState.accept(event.id, event.timestampUs, millis(), rssi);
     displayDirty = true;
   }
+  serviceRadioAck();
   const uint32_t nowMs = millis();
+  const auto mode = IdLapTransportSession::mode(idLapTransportSession.current());
 #if IDLAP_AKTIF_WS2812
-  idLapRgbWrite(rgbStatus.color(nowMs, timingAppConnected(nowMs)));
+  idLapRgbWrite(rgbStatus.color(nowMs, mode));
 #endif
   // Latch expiration in the producer as well as the worker's snapshot, so an
   // idle device never restarts a stale flash after the full millis() cycle.
@@ -262,8 +351,7 @@ void loop() {
     clockSentAtMs = nowMs;
     char frame[16];
     snprintf(frame, sizeof(frame), "%%T%lX&", static_cast<unsigned long>(nowMs));
-    serialFrame(frame);
-    idLapNetworkPublish(frame);
+    publishFrame(frame);
   }
   if (radioNoise.due(nowMs)) {
     uint8_t level;
@@ -273,15 +361,14 @@ void loop() {
     if (ready) {
       char frame[7];
       snprintf(frame, sizeof(frame), "%%N%03u&", static_cast<unsigned>(level));
-      serialFrame(frame);
-      idLapNetworkPublish(frame);
+      publishFrame(frame);
     }
   }
   if (displayDirty || static_cast<uint32_t>(nowMs - displayUpdatedAtMs) >= 100) {
     displayUpdatedAtMs = nowMs;
     char ip[16];
     idLapNetworkAddress(ip, sizeof(ip));
-    idLapDisplayUpdate(ip, idLapNetworkReady(), displayState);
+    idLapDisplayUpdate(ip, idLapNetworkReady(), displayState, mode);
   }
   // Yield to networking/display and idle housekeeping; RMT keeps IR timing.
   delay(1);

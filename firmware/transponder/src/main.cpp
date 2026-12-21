@@ -5,6 +5,7 @@
 #include <esp_random.h>
 #include <esp_wifi.h>
 #include <freertos/portmacro.h>
+#include <freertos/queue.h>
 
 #include <IdLapBurstPengirim.h>
 #include <IdLapStatusIndicator.h>
@@ -39,6 +40,7 @@ IdLapBurstPengirim burstSender;
 IdLapStatusIndicator statusIndicator;
 uint16_t bootNonce = 0;
 bool packetInFlight = false;
+QueueHandle_t ackQueue = nullptr;
 IdLapKonfigurasi transponderSettings = {idlap_config::kDefaultTransponderId,
                                         kRadioChannel};
 Preferences preferences;
@@ -61,12 +63,21 @@ void onSendComplete(const uint8_t*, esp_now_send_status_t status) {
   sendCompleted = true;
 }
 
+void onReceiveAck(const uint8_t*, const uint8_t* data, int size) {
+  IdLapPaketV1 ack{};
+  if (ackQueue && idLapBacaPaket(data, size, &ack) && ack.tipe == IDLAP_TIPE_ACK_LINTASAN) {
+    xQueueSend(ackQueue, &ack, 0);
+  }
+}
+
 void startRadio() {
   WiFi.mode(WIFI_STA);
   esp_wifi_set_ps(WIFI_PS_NONE);
   esp_wifi_set_channel(kRadioChannel, WIFI_SECOND_CHAN_NONE);
   esp_now_init();
   esp_now_register_send_cb(onSendComplete);
+  ackQueue = xQueueCreate(8, sizeof(IdLapPaketV1));
+  if (ackQueue) esp_now_register_recv_cb(onReceiveAck);
   esp_now_peer_info_t peer = {};
   memcpy(peer.peer_addr, kBroadcastAddress, sizeof(kBroadcastAddress));
   peer.channel = kRadioChannel;
@@ -76,6 +87,10 @@ void startRadio() {
 }
 
 void serviceBurst() {
+  IdLapPaketV1 ack{};
+  for (uint8_t budget = 0; ackQueue && budget < 8 && xQueueReceive(ackQueue, &ack, 0) == pdTRUE; ++budget) {
+    burstSender.terimaAck(ack);
+  }
   if (packetInFlight && sendCompleted) {
     sendCompleted = false;
     packetInFlight = false;
@@ -83,9 +98,12 @@ void serviceBurst() {
   }
   if (!burstSender.aktif() || packetInFlight) return;
   uint8_t packet[IDLAP_UKURAN_PAKET] = {};
-  if (burstSender.ambilPaket(packet) &&
-      esp_now_send(kBroadcastAddress, packet, sizeof(packet)) == ESP_OK) {
+  if (!burstSender.ambilPaket(micros(), packet)) return;
+  if (esp_now_send(kBroadcastAddress, packet, sizeof(packet)) == ESP_OK) {
     packetInFlight = true;
+  } else {
+    // The driver will not invoke onSendComplete after a rejected submission.
+    burstSender.konfirmasiKirim();
   }
 }
 
@@ -152,7 +170,7 @@ void loop() {
                          edgeQueue[edgeTail].isHigh};
     edgeTail = static_cast<uint8_t>((edgeTail + 1) % 16);
     if (irTrigger.masukkanTepi(edge.timestampUs, edge.isHigh) &&
-        burstSender.mulaiEvent(transponderSettings.id, bootNonce)) {
+        burstSender.mulaiEvent(transponderSettings.id, bootNonce, edge.timestampUs)) {
       statusIndicator.showDetection(millis());
     }
   }

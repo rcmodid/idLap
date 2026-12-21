@@ -76,8 +76,28 @@ void test_ring_replacement_never_uses_another_transponder_signal() {
   TEST_ASSERT_EQUAL_INT(-70, cache.find(sender, frame + 39, 16, 64));
 }
 
+void test_raw_broadcast_exposes_only_idlap_payload() {
+  makeFrame();
+  memset(frame + 4, 0xff, 6);
+  IdLapRadioRssi cache;
+  IdLapRadioBroadcast broadcast{};
+  TEST_ASSERT_TRUE(cache.capture(frame, sizeof(frame), -60, 100, &broadcast));
+  TEST_ASSERT_EQUAL_MEMORY(sender, broadcast.sender, 6);
+  TEST_ASSERT_EQUAL_MEMORY(payload, broadcast.payload, 16);
+
+  // Raw fallback must never accept a unicast frame meant for another receiver.
+  frame[4] = 0x02;
+  TEST_ASSERT_TRUE(cache.capture(frame, sizeof(frame), -60, 101, &broadcast));
+  TEST_ASSERT_NULL(broadcast.payload);
+  memset(frame + 4, 0xff, 6);
+  frame[39] = 'X';
+  TEST_ASSERT_TRUE(cache.capture(frame, sizeof(frame), -60, 102, &broadcast));
+  TEST_ASSERT_NULL(broadcast.payload);
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_raw_broadcast_exposes_only_idlap_payload);
   RUN_TEST(test_rssi_matches_exact_sender_and_packet_and_expires);
   RUN_TEST(test_parser_rejects_other_wifi_frames_without_changing_cache);
   RUN_TEST(test_ring_replacement_never_uses_another_transponder_signal);

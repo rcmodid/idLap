@@ -2,7 +2,8 @@
 #include <string.h>
 
 bool IdLapRadioRssi::capture(const uint8_t* frame, size_t length,
-                            int16_t rssi, int64_t nowUs) {
+                            int16_t rssi, int64_t nowUs, IdLapRadioBroadcast* broadcast) {
+  if (broadcast) *broadcast = {};
   // ESP-NOW v1: 24-byte MAC, category/OUI/random, vendor IE, payload, FCS.
   // Never inspect general data, protected frames, or truncated Wi-Fi buffers.
   if (!frame || length < 59 || frame[0] != 0xd0 || (frame[1] & 0x43) ||
@@ -18,6 +19,12 @@ bool IdLapRadioRssi::capture(const uint8_t* frame, size_t length,
   sample.atUs = nowUs;
   sample.valid = true;
   next_ = (next_ + 1) % 64;
+  constexpr uint8_t broadcastMac[6] = {255, 255, 255, 255, 255, 255};
+  if (broadcast && memcmp(frame + 4, broadcastMac, 6) == 0 &&
+      frame[39] == 'I' && frame[40] == 'L') {
+    broadcast->sender = frame + 10;
+    broadcast->payload = frame + 39;
+  }
   return true;
 }
 

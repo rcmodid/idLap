@@ -16,8 +16,12 @@ constexpr uint8_t decoderIrOutput = 0;
 constexpr uint8_t decoderDetectionLed = 1;
 constexpr uint8_t decoderBuzzer = 3;
 constexpr uint8_t decoderStatusLed = 8;
-// USB + OLED only: GPIO10 is W5500 RESET on the Ethernet variant.
+// GPIO10 remains the existing OLED-only pixel pin; W5500 uses it for reset.
+#if IDLAP_AKTIF_W5500
+constexpr uint8_t decoderRgbData = 2;
+#else
 constexpr uint8_t decoderRgbData = 10;
+#endif
 
 constexpr uint8_t w5500Sck = 4;
 constexpr uint8_t w5500Miso = 5;

@@ -19,6 +19,7 @@ namespace {
 struct Snapshot {
   char ip[16];
   bool networkReady;
+  IdLapTransport mode;
   IdLapDisplayState state;
 };
 
@@ -83,17 +84,26 @@ void drawRaceDisplay(Adafruit_SSD1306& display, const Snapshot& current,
     else display.drawRect(left, 47 - height, 3, height, SSD1306_WHITE);
   }
   display.drawFastHLine(0, 48, 128, SSD1306_WHITE);
-#if IDLAP_AKTIF_W5500
   display.setCursor(0, 49);
-  if (current.networkReady) {
-    display.print(F("IP "));
-    display.print(current.ip);
-  } else display.print(F("LAN: waiting DHCP"));
+  switch (current.mode) {
+    case IdLapTransport::Usb: display.print(F("USB")); break;
+    case IdLapTransport::Bluetooth: display.print(F("BLUETOOTH")); break;
+    case IdLapTransport::WebSocket: display.print(F("WEBSOCKET")); break;
+    case IdLapTransport::Tcp: display.print(F("TCP")); break;
+    default: display.print(F("OFFLINE")); break;
+  }
+  display.setCursor(92, 49);
+#if IDLAP_AKTIF_W5500
+  display.print(F("99999"));
+#endif
   display.setCursor(0, 57);
-  display.print(F("WS:81 Z:5000 P:99999"));
+#if IDLAP_AKTIF_W5500
+  if (current.networkReady) {
+    display.print(current.ip);
+    display.print(F(":81"));
+  } else display.print(F("LAN: waiting DHCP"));
 #else
-  display.setCursor(0, 52);
-  display.print(F("USB 19200  #"));
+  display.print(F("#"));
   display.print(view.count);
 #endif
 }
@@ -173,7 +183,7 @@ void idLapDisplayBegin() {
 }
 
 void idLapDisplayUpdate(const char* ip, bool networkReady,
-                        const IdLapDisplayState& state) {
+                        const IdLapDisplayState& state, IdLapTransport mode) {
   const QueueHandle_t queue = snapshots.load();
   if (queue == nullptr) return;
   Snapshot latest{};
@@ -182,6 +192,7 @@ void idLapDisplayUpdate(const char* ip, bool networkReady,
       latest.ip[i] = ip[i];
   }
   latest.networkReady = networkReady;
+  latest.mode = mode;
   latest.state = state;
   xQueueOverwrite(queue, &latest);
 }

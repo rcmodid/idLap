@@ -16,7 +16,7 @@ class IdLapDeduplikasi {
     uint32_t penanda = 0;
   };
 
-  static constexpr uint8_t kKapasitas = 32;
+  static constexpr uint8_t kKapasitas = 64;
   Entri entri_[kKapasitas] = {};
   uint32_t penanda_ = 0;
 };

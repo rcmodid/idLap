@@ -1,6 +1,7 @@
 #include <unity.h>
 #include <IdLapHostLink.h>
 #include <IdLapRgbStatus.h>
+#include <IdLapTransportSession.h>
 #include <IdLapDecoder.h>
 #include <IdLapPaket.h>
 
@@ -106,8 +107,55 @@ void test_timers_are_wrap_safe() {
   TEST_ASSERT_TRUE(link.update(0x000009b9U, true, true));
 }
 
+void test_exclusive_session_and_stale_release() {
+  IdLapTransportSession session;
+  const auto usb = session.claim(IdLapTransport::Usb);
+  TEST_ASSERT_NOT_EQUAL(0, usb);
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Bluetooth));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::WebSocket));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Usb));
+  session.release(usb);
+  const auto ble = session.claim(IdLapTransport::Bluetooth);
+  TEST_ASSERT_NOT_EQUAL(0, ble);
+  session.release(usb);
+  TEST_ASSERT_TRUE(session.owns(ble));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::WebSocket));
+  session.release(ble);
+  const auto ws = session.claim(IdLapTransport::WebSocket);
+  TEST_ASSERT_NOT_EQUAL(0, ws);
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Bluetooth));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Usb));
+  session.release(ws);
+  TEST_ASSERT_EQUAL(0, session.current());
+  const auto wsAgain = session.claim(IdLapTransport::WebSocket);
+  TEST_ASSERT_NOT_EQUAL(ws, wsAgain);
+  session.release(ws);
+  TEST_ASSERT_TRUE(session.owns(wsAgain));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Tcp));
+  session.release(wsAgain);
+  const auto tcp = session.claim(IdLapTransport::Tcp);
+  TEST_ASSERT_NOT_EQUAL(0, tcp);
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Usb));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::Bluetooth));
+  TEST_ASSERT_EQUAL(0, session.claim(IdLapTransport::WebSocket));
+  session.release(tcp);
+  TEST_ASSERT_EQUAL(0, session.current());
+}
+
+void test_color_follows_transport_and_detection() {
+  IdLapRgbStatus status;
+  TEST_ASSERT_EQUAL_HEX32(0x030303, status.color(0, IdLapTransport::Usb));
+  TEST_ASSERT_EQUAL_HEX32(0x000003, status.color(0, IdLapTransport::Bluetooth));
+  TEST_ASSERT_EQUAL_HEX32(0x030300, status.color(0, IdLapTransport::WebSocket));
+  status.detect(10);
+  TEST_ASSERT_EQUAL_HEX32(0x00ff00, status.color(11, IdLapTransport::Bluetooth));
+  TEST_ASSERT_EQUAL_HEX32(0x030300, status.color(210, IdLapTransport::WebSocket));
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_exclusive_session_and_stale_release);
+  RUN_TEST(test_color_follows_transport_and_detection);
   RUN_TEST(test_usb_base_color_tracks_host_without_detection);
   RUN_TEST(test_detection_overrides_both_usb_states_and_restores_latest_state);
   RUN_TEST(test_retrigger_extends_pulse_and_timer_wrap_is_safe);

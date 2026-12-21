@@ -84,8 +84,40 @@ void test_usb_zround_parser_acknowledges_supported_commands_only() {
   }
 }
 
+void test_delayed_retry_corrects_lap_and_deduplicates_legacy_copy() {
+  IdLapDecoder decoder;
+  uint8_t bytes[IDLAP_UKURAN_PAKET] = {};
+  IdLapDecoderEvent event;
+  TEST_ASSERT_TRUE(idLapBuatPaketUlang(12110, 5, 1, 45000, bytes));
+  TEST_ASSERT_TRUE(decoder.receive(bytes, sizeof(bytes), 1045000, 1045, &event));
+  TEST_ASSERT_EQUAL_STRING("%L2F4E,3E8&", event.frame);
+  TEST_ASSERT_EQUAL_INT64(1000000, event.timestampUs);
+  TEST_ASSERT_TRUE(idLapBuatPaket(12110, 5, 1, bytes));
+  TEST_ASSERT_FALSE(decoder.receive(bytes, sizeof(bytes), 1050000, 1050, &event));
+  TEST_ASSERT_EQUAL_UINT32(1, decoder.detectionCount());
+}
+
+void test_ack_is_not_a_detection_and_duplicate_is_acknowledgeable() {
+  IdLapDecoder decoder;
+  uint8_t bytes[IDLAP_UKURAN_PAKET] = {};
+  IdLapDecoderEvent event;
+  IdLapPaketV1 received{};
+  TEST_ASSERT_TRUE(idLapBuatPaketAck(12110, 5, 1, bytes));
+  TEST_ASSERT_FALSE(decoder.receive(bytes, sizeof(bytes), 1000, 1, &event, &received));
+  TEST_ASSERT_EQUAL_UINT32(0, received.id);
+  TEST_ASSERT_TRUE(idLapBuatPaket(12110, 5, 1, bytes));
+  TEST_ASSERT_TRUE(decoder.receive(bytes, sizeof(bytes), 1000000, 1000, &event, &received));
+  TEST_ASSERT_EQUAL_UINT32(12110, received.id);
+  TEST_ASSERT_TRUE(idLapBuatPaketUlang(12110, 5, 1, 300000, bytes));
+  TEST_ASSERT_FALSE(decoder.receive(bytes, sizeof(bytes), 1300000, 1300, &event, &received));
+  TEST_ASSERT_EQUAL_UINT32(12110, received.id);
+  TEST_ASSERT_EQUAL_UINT32(1, decoder.detectionCount());
+}
+
 int main(int, char**) {
   UNITY_BEGIN();
+  RUN_TEST(test_ack_is_not_a_detection_and_duplicate_is_acknowledgeable);
+  RUN_TEST(test_delayed_retry_corrects_lap_and_deduplicates_legacy_copy);
   RUN_TEST(test_fresh_valid_packet_triggers_all_indicators_and_one_lap);
   RUN_TEST(test_duplicate_and_corrupt_packets_do_not_extend_the_pulse);
   RUN_TEST(test_invalid_input_never_lights_outputs_or_consumes_a_valid_event);

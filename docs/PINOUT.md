@@ -48,32 +48,32 @@ menjalankan pemindaian Wi-Fi.
 LED biru onboard, LED gate, dan buzzer didukung oleh semua varian decoder.
 Hanya paket radio valid yang bukan duplikat burst yang memicu indikator.
 
-## Decoder USB + OLED: indikator WS2812 opsional
+## Decoder OLED: indikator WS2812 opsional
 
-Khusus profil `c3_decoder_oled`, satu WS2812/WS2812B RGB memakai **GPIO10**:
+Profil `c3_decoder_oled` memakai **GPIO10** untuk satu WS2812/WS2812B RGB. Profil `c3_decoder_lengkap` memakai **GPIO2** karena GPIO10 digunakan untuk reset W5500. GPIO2 adalah pin strapping, sehingga masukan level shifter harus berimpedansi tinggi selama boot dan tidak menarik pin ke LOW.
 
 | WS2812 | Sambungan |
 | --- | --- |
-| DIN | GPIO10 melalui level shifter 3,3 V ke 5 V (misalnya 74AHCT125), lalu resistor seri 330 ohm |
+| DIN | GPIO10 (OLED) atau GPIO2 (W5500) melalui level shifter 3,3 V ke 5 V (misalnya 74AHCT125), lalu resistor seri 330 ohm |
 | VDD / 5V | Suplai 5 V, bukan pin GPIO atau pin 3V3 |
 | GND | GND bersama ESP32-C3 dan suplai 5 V |
 | DOUT | Tidak disambungkan |
 
 Pasang kapasitor bypass 100 nF dekat LED. Sediakan anggaran hingga 60 mA untuk
 satu LED putih penuh, di luar kebutuhan board dan OLED. Pinout OLED tetap
-SDA GPIO20 dan SCL GPIO21. GPIO10 ini tidak diaktifkan pada profil lain karena
-varian W5500 memakai GPIO10 untuk RESET.
+SDA GPIO20 dan SCL GPIO21. GPIO10 tetap khusus WS2812 pada varian OLED tanpa W5500.
 
 - Merah redup (RGB 16,0,0) berkedip (500 ms nyala / 500 ms mati): aplikasi timing belum terhubung, termasuk
   saat USB tersambung ke PC tetapi aplikasi belum dibuka/connect, atau daya dari adaptor/kabel tanpa data.
 - Putih redup (RGB 3,3,3, sekitar 1,2% nilai kanal): aplikasi timing terhubung lewat USB.
+- Biru redup (RGB 0,0,3): aplikasi timing terhubung lewat BLE.
+- Kuning redup (RGB 3,3,0): aplikasi timing terhubung lewat WebSocket atau TCP.
 - Hijau penuh: transponder valid, bukan duplikat burst, terbaca; berlangsung 200 ms.
   Deteksi berikutnya mengulang durasi dari event terbaru, sehingga event rapat
   dapat tampak hijau terus sampai 200 ms setelah event terakhir.
 
 Hanya hijau deteksi memakai kanal 255; merah memakai kanal 16 dan putih USB memakai kanal 3.
-Hijau menggantikan seluruh warna
-USB selama pulsa, lalu kembali ke status USB terbaru. Pergantian koneksi saat
+Hijau menggantikan seluruh warna koneksi selama pulsa, lalu kembali ke status koneksi terbaru. Pergantian koneksi saat
 pulsa tidak memotong atau mencampur hijau. Driver warna memakai timing pulsa WS2812 Arduino
 dengan pengiriman RMT asinkron. Pada profil ini, IR diinisialisasi lebih dahulu
 memakai `rmtInit` bawaan Arduino (kanal TX 0), lalu RGB memakai allocator yang sama
@@ -85,12 +85,10 @@ minimal 300 us antarpengiriman. Profil tanpa WS2812 tetap memakai driver IR
 sebelumnya.
 
 Status "terhubung" mengikuti aplikasi timing, bukan sekadar bus USB. Putih menyala
-setelah decoder menerima perintah ZRound valid (`%C&`, `%I&`, atau `%F&`) lewat USB.
+setelah decoder menerima perintah ZRound valid (`%C&` atau `%I&`) lewat USB.
 Koneksi kembali merah bila bus USB hilang (`HWCDC::isPlugged()`) selama 1 detik
 atau tidak ada aktivitas pengiriman payload USB selama 3 detik. Decoder mengirim
-`%T` tiap 500 ms dan mencatat progres lewat event TX HWCDC. Jika transfer kembali
-berjalan, LED kembali putih tanpa handshake ulang selama sesi USB masih ada.
-Setelah bus USB terlepas, handshake baru diperlukan. Karena USB CDC native tidak
+`%T` tiap 500 ms dan mencatat progres lewat event TX HWCDC. Jika sesi USB dilepas karena kehilangan bus atau TX macet, handshake baru diperlukan. Mode BLE atau jaringan baru dapat mengambil sesi setelah pelepasan. Karena USB CDC native tidak
 menyediakan status aplikasi COM secara langsung, penutupan port terdeteksi jika
 host berhenti mengambil data.
 Host yang suspend dapat terbaca terlepas.
@@ -114,6 +112,6 @@ Brightness penuh tidak menjamin LED terlihat jelas di semua kondisi outdoor.
 | OLED I²C SDA | 20 |
 | OLED I²C SCL | 21 |
 
-Pada decoder, GPIO2 dan GPIO9 tidak dipakai karena merupakan strapping pin.
+GPIO9 tetap dicadangkan untuk boot. GPIO2 dipakai sebagai data WS2812 hanya pada profil W5500; pertahankan kondisi strapping yang benar saat reset.
 Pada transponder, GPIO2 dipakai sebagai GND receiver setelah boot. GPIO12–17
 dicadangkan flash, sedangkan GPIO18–19 dicadangkan USB native.

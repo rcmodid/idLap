@@ -4,6 +4,7 @@ namespace {
 constexpr uint8_t kMagicPertama = 'I';
 constexpr uint8_t kMagicKedua = 'L';
 constexpr uint8_t kFlagsV1 = 0;
+constexpr uint32_t kDelayUnitUs = 10;
 
 void tulisLe16(uint8_t* tujuan, uint16_t nilai) {
   tujuan[0] = static_cast<uint8_t>(nilai);
@@ -49,27 +50,55 @@ uint16_t idLapCrc16Ccitt(const uint8_t* data, size_t ukuran) {
   return crc;
 }
 
-bool idLapBuatPaket(uint32_t id, uint16_t nonceBoot, uint16_t urutan,
-                     uint8_t hasil[IDLAP_UKURAN_PAKET]) {
+static bool buatPaket(uint32_t id, uint16_t nonceBoot, uint16_t urutan,
+                      uint8_t tipe, uint16_t flags, uint8_t hasil[IDLAP_UKURAN_PAKET]) {
   if (hasil == nullptr || !idValid(id)) return false;
   hasil[0] = kMagicPertama;
   hasil[1] = kMagicKedua;
   hasil[2] = idLapVersiProtokol();
-  hasil[3] = IDLAP_TIPE_EVENT_LINTASAN;
+  hasil[3] = tipe;
   tulisLe32(hasil + 4, id);
   tulisLe16(hasil + 8, nonceBoot);
   tulisLe16(hasil + 10, urutan);
-  tulisLe16(hasil + 12, kFlagsV1);
+  tulisLe16(hasil + 12, flags);
   tulisLe16(hasil + 14, idLapCrc16Ccitt(hasil, 14));
   return true;
+}
+
+bool idLapBuatPaket(uint32_t id, uint16_t nonceBoot, uint16_t urutan,
+                     uint8_t hasil[IDLAP_UKURAN_PAKET]) {
+  return buatPaket(id, nonceBoot, urutan, IDLAP_TIPE_EVENT_LINTASAN, kFlagsV1, hasil);
+}
+
+bool idLapBuatPaketUlang(uint32_t id, uint16_t nonceBoot, uint16_t urutan,
+                        uint32_t delayUs, uint8_t hasil[IDLAP_UKURAN_PAKET]) {
+  if (delayUs < kDelayUnitUs || delayUs > IDLAP_MAKSIMUM_DELAY_US) return false;
+  const uint16_t flags = static_cast<uint16_t>((delayUs + kDelayUnitUs / 2) / kDelayUnitUs);
+  return buatPaket(id, nonceBoot, urutan, IDLAP_TIPE_ULANG_LINTASAN, flags, hasil);
+}
+
+bool idLapBuatPaketAck(uint32_t id, uint16_t nonceBoot, uint16_t urutan,
+                       uint8_t hasil[IDLAP_UKURAN_PAKET]) {
+  return buatPaket(id, nonceBoot, urutan, IDLAP_TIPE_ACK_LINTASAN, 0, hasil);
+}
+
+uint32_t idLapDelayPengirimanUs(const IdLapPaketV1& paket) {
+  return paket.tipe == IDLAP_TIPE_ULANG_LINTASAN ? paket.flags * kDelayUnitUs : 0;
 }
 
 bool idLapBacaPaket(const uint8_t* data, size_t ukuran, IdLapPaketV1* hasil) {
   if (data == nullptr || hasil == nullptr || ukuran != IDLAP_UKURAN_PAKET ||
       data[0] != kMagicPertama || data[1] != kMagicKedua ||
-      data[2] != idLapVersiProtokol() || data[3] != IDLAP_TIPE_EVENT_LINTASAN ||
-      bacaLe16(data + 12) != kFlagsV1 ||
+      data[2] != idLapVersiProtokol() ||
       bacaLe16(data + 14) != idLapCrc16Ccitt(data, 14)) {
+    return false;
+  }
+  const uint16_t flags = bacaLe16(data + 12);
+  if (data[3] == IDLAP_TIPE_EVENT_LINTASAN || data[3] == IDLAP_TIPE_ACK_LINTASAN) {
+    if (flags != kFlagsV1) return false;
+  } else if (data[3] == IDLAP_TIPE_ULANG_LINTASAN) {
+    if (flags == 0 || flags * kDelayUnitUs > IDLAP_MAKSIMUM_DELAY_US) return false;
+  } else {
     return false;
   }
   const uint32_t id = bacaLe32(data + 4);
@@ -77,11 +106,11 @@ bool idLapBacaPaket(const uint8_t* data, size_t ukuran, IdLapPaketV1* hasil) {
   hasil->magic[0] = kMagicPertama;
   hasil->magic[1] = kMagicKedua;
   hasil->versi = idLapVersiProtokol();
-  hasil->tipe = IDLAP_TIPE_EVENT_LINTASAN;
+  hasil->tipe = data[3];
   hasil->id = id;
   hasil->nonceBoot = bacaLe16(data + 8);
   hasil->urutan = bacaLe16(data + 10);
-  hasil->flags = bacaLe16(data + 12);
+  hasil->flags = flags;
   hasil->crc = bacaLe16(data + 14);
   return true;
 }

@@ -46,6 +46,14 @@ void test_web_serial_status_uses_the_documented_response() {
   TEST_ASSERT_EQUAL_STRING("OK ID=12111 CHANNEL=11", response);
 }
 
+void test_serial_version_reports_transponder_firmware_and_date() {
+  IdLapKonfigurasi settings = {12111, 11};
+  char response[80] = {};
+  TEST_ASSERT_TRUE(idLapJalankanPerintah("VERSI", &settings, response, sizeof(response)));
+  TEST_ASSERT_EQUAL_STRING("IDLAP V1 FW=1.1.8 DATE=2026-12-21", response);
+  TEST_ASSERT_EQUAL_UINT32(12111, settings.id);
+}
+
 void test_new_transponder_ids_are_limited_to_five_digits() {
   IdLapKonfigurasi settings = {12110, 11};
   char response[80] = {};
@@ -64,6 +72,7 @@ int main(int, char**) {
   RUN_TEST(test_perintah_indonesia_menolak_nilai_tidak_valid);
   RUN_TEST(test_web_serial_commands_change_the_transponder_id);
   RUN_TEST(test_web_serial_status_uses_the_documented_response);
+  RUN_TEST(test_serial_version_reports_transponder_firmware_and_date);
   RUN_TEST(test_new_transponder_ids_are_limited_to_five_digits);
   return UNITY_END();
 }

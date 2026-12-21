@@ -14,6 +14,7 @@
 #include <string.h>
 
 #include <IdLapPinout.h>
+#include <IdLapTransportSession.h>
 
 #if WEBSOCKETS_NETWORK_TYPE != NETWORK_W5100
 #error "W5500 requires the global build flag WEBSOCKETS_NETWORK_TYPE=2"
@@ -26,7 +27,7 @@ constexpr size_t kRawClients = 2;
 constexpr size_t kCommandCapacity = 64;
 constexpr uint32_t kRetryMs = 5000;
 constexpr uint32_t kAuthTimeoutMs = 10000;
-struct Frame { char text[kFrameCapacity]; };
+struct Frame { uint32_t session; char text[kFrameCapacity]; };
 QueueHandle_t frames = nullptr;
 TaskHandle_t workerHandle = nullptr;
 portMUX_TYPE stateMux = portMUX_INITIALIZER_UNLOCKED;
@@ -83,9 +84,11 @@ struct RawPeer {
   EthernetClient client;
   char command[4] = {};
   uint8_t used = 0;
+  uint32_t session = 0;
 };
 RawPeer raw[kRawClients];
 bool authenticated[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
+uint32_t wsSessions[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
 uint32_t connectedAt[WEBSOCKETS_SERVER_CLIENT_MAX] = {};
 
 bool rawText(RawPeer& peer, const char* text) {
@@ -116,9 +119,22 @@ void commandReply(char command, Sender send) {
   }
 }
 
+bool acceptCommand(uint32_t& session, IdLapTransport mode, char command) {
+  if (idLapTransportSession.owns(session)) return true;
+  if (command == 'F') return false;
+  session = idLapTransportSession.claim(mode);
+  return session != 0;
+}
+
+void releaseSession(uint32_t& session) {
+  idLapTransportSession.release(session);
+  session = 0;
+}
+
 void websocketEvent(uint8_t slot, WStype_t type, uint8_t* data, size_t length) {
   if (slot >= WEBSOCKETS_SERVER_CLIENT_MAX) return;
   if (type == WStype_CONNECTED || type == WStype_DISCONNECTED) {
+    releaseSession(wsSessions[slot]);
     authenticated[slot] = false;
     connectedAt[slot] = millis();
     return;
@@ -140,6 +156,7 @@ void websocketEvent(uint8_t slot, WStype_t type, uint8_t* data, size_t length) {
   if ((length >= 4 && memcmp(data, "AUTH", 4) == 0) || !authenticated[slot]) {
     const bool valid = length == 10 && memcmp(data, "AUTH 99999", 10) == 0;
     authenticated[slot] = false;
+    if (!valid) releaseSession(wsSessions[slot]);
     if (websocket.tryText(slot, valid ? "AUTH OK" : "AUTH FAILED") && valid) {
       authenticated[slot] = true;
     }
@@ -151,7 +168,12 @@ void websocketEvent(uint8_t slot, WStype_t type, uint8_t* data, size_t length) {
     if (!isCommand(reinterpret_cast<const char*>(data + offset), 3)) return;
   }
   for (size_t offset = 0; offset < length; offset += 3) {
-    commandReply(static_cast<char>(data[offset + 1]), [slot](const char* reply) {
+    const char command = static_cast<char>(data[offset + 1]);
+    if (!acceptCommand(wsSessions[slot], IdLapTransport::WebSocket, command)) {
+      websocket.disconnect(slot);
+      return;
+    }
+    commandReply(command, [slot](const char* reply) {
       return websocket.tryText(slot, reply);
     });
   }
@@ -165,7 +187,11 @@ void pollRaw() {
     incoming.setConnectionTimeout(50);
     for (auto& peer : raw) {
       if (!peer.client || !peer.client.connected()) {
+        releaseSession(peer.session);
         peer.client.stop();
+        // Legacy raw TCP timers may subscribe without ever sending a command.
+        peer.session = idLapTransportSession.claim(IdLapTransport::Tcp);
+        if (peer.session == 0) break;
         peer.client = incoming;
         peer.used = 0;
         assigned = true;
@@ -175,8 +201,9 @@ void pollRaw() {
     if (!assigned) incoming.stop();
   }
   for (auto& peer : raw) {
-    if (!peer.client) continue;
+    if (!peer.client) { releaseSession(peer.session); continue; }
     if (!peer.client.connected()) {
+      releaseSession(peer.session);
       peer.client.stop();
       peer.used = 0;
       continue;
@@ -191,6 +218,11 @@ void pollRaw() {
       peer.command[peer.used++] = c;
       if (peer.used == 3) {
         if (isCommand(peer.command, peer.used)) {
+          if (!acceptCommand(peer.session, IdLapTransport::Tcp, peer.command[1])) {
+            releaseSession(peer.session);
+            peer.client.stop();
+            break;
+          }
           commandReply(peer.command[1], [&peer](const char* reply) { return rawText(peer, reply); });
         }
         peer.used = 0;
@@ -203,7 +235,9 @@ void stopPeers() {
   snapshot(false);
   websocket.close();
   memset(authenticated, 0, sizeof(authenticated));
+  for (auto& session : wsSessions) releaseSession(session);
   for (auto& peer : raw) {
+    releaseSession(peer.session);
     peer.client.stop();
     peer.used = 0;
   }
@@ -263,6 +297,7 @@ void worker(void*) {
         websocket.loop();
         pollRaw();
         for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; ++i) {
+          if (!websocket.clientIsConnected(i)) releaseSession(wsSessions[i]);
           if (!authenticated[i] && websocket.clientIsConnected(i) &&
               static_cast<uint32_t>(millis() - connectedAt[i]) > kAuthTimeoutMs) {
             websocket.disconnect(i);
@@ -271,10 +306,13 @@ void worker(void*) {
         Frame frame;
         // A finite drain budget leaves time for new clients and commands.
         for (size_t budget = 0; budget < 4 && xQueueReceive(frames, &frame, 0) == pdTRUE; ++budget) {
+          if (!idLapTransportSession.owns(frame.session)) continue;
           for (uint8_t i = 0; i < WEBSOCKETS_SERVER_CLIENT_MAX; ++i) {
-            if (authenticated[i]) websocket.tryText(i, frame.text);
+            if (authenticated[i] && wsSessions[i] == frame.session) websocket.tryText(i, frame.text);
           }
-          for (auto& peer : raw) rawText(peer, frame.text);
+          for (auto& peer : raw) {
+            if (peer.session == frame.session) rawText(peer, frame.text);
+          }
         }
       }
     }
@@ -292,9 +330,10 @@ void idLapNetworkBegin() {
   }
 }
 
-void idLapNetworkPublish(const char* zroundFrame) {
+void idLapNetworkPublish(const char* zroundFrame, uint32_t session) {
   if (zroundFrame == nullptr) return;
   Frame frame = {};
+  frame.session = session;
   size_t length = 0;
   while (length < sizeof(frame.text) && zroundFrame[length] != '\0') ++length;
   if (length == 0) return;

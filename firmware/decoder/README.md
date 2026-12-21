@@ -20,14 +20,35 @@ atau modul driver dengan masukan aktif HIGH, bukan piezo pasif yang perlu nada P
 
 ## Varian firmware
 
-- `c3_decoder_minimal`: USB CDC native, ZRound Protocol pada 19200 8N1.
-- `c3_decoder_oled`: Decoder USB + OLED SSD1306 I2C 0,96 inci 128x64, tanpa Ethernet.
+- `c3_decoder_minimal`: USB CDC native (19200 8N1) dan Bluetooth BLE.
+- `c3_decoder_oled`: Decoder USB/BLE + OLED SSD1306 I2C 0,96 inci 128x64, tanpa Ethernet.
   OLED menampilkan logo idLap monokrom selama 1,5 detik saat boot.
   Mendukung satu WS2812 opsional pada **GPIO10 (DIN)**: merah redup berkedip (RGB 16,0,0) saat aplikasi
-  timing belum terhubung, putih redup (RGB 3,3,3) setelah aplikasi terhubung, hijau 200 ms untuk deteksi valid dengan
+  timing belum terhubung, putih redup (RGB 3,3,3) untuk USB, biru redup (RGB 0,0,3) untuk BLE, hijau 200 ms untuk deteksi valid dengan
   prioritas penuh dan brightness maksimum. Wiring daya/level shifter serta
   batas deteksi USB dijelaskan di [PINOUT.md](../../docs/PINOUT.md).
-- `c3_decoder_lengkap`: Decoder USB + OLED + W5500 (DHCP), WebSocket dan TCP.
+- `c3_decoder_lengkap`: Decoder USB/BLE + OLED + W5500 (DHCP), WebSocket dan TCP. WS2812 opsional pada GPIO2, kuning redup (RGB 3,3,0) saat WebSocket/TCP aktif.
+
+### Bluetooth BLE dan pemilihan koneksi
+
+Di Chrome Android buka RC Timer (`https://rcmod.id/rctimer`), pilih idLap,
+lalu Hubungkan Bluetooth dan pilih `idLap-Decoder-XXXX`. Firmware menyediakan
+Nordic UART Service (`6e400001-b5a3-f393-e0a9-e50e24dcca9e`), RX write/write
+without response (`6e400002-...`) dan TX notify (`6e400003-...`).
+
+USB, BLE, WebSocket, dan TCP berbagi satu sesi eksklusif. Perintah `%C&` atau
+`%I&` pertama mengambil sesi (TCP lama mengambil sesi saat socket diterima);
+`%F&` tetap menjadi perintah stop dan tidak
+melepas sesi. Putuskan koneksi aplikasi sebelum memilih transport lain. USB
+native melepas sesi setelah bus hilang selama 1 detik atau TX tidak maju selama
+3 detik; koneksi berikutnya perlu handshake. BLE dan jaringan melepas sesi saat
+koneksi terputus. Advertising BLE berhenti selama USB atau jaringan aktif.
+
+BLE menggunakan task terpisah, antrean RX/TX terbatas dan enqueue tanpa menunggu.
+Radio ESP-NOW dan BLE berbagi RF 2,4 GHz pada ESP32-C3; ukur kehilangan paket dan
+latensi di lintasan dengan BLE aktif sebelum balapan. Semua decoder menggunakan
+partisi `huge_app` agar firmware Wi-Fi dan BLE muat. Saat upgrade, flash juga
+`partitions.bin` dari build baru.
 
 ### USB dan Ethernet
 
@@ -43,7 +64,7 @@ dan fungsi deteksi tetap berjalan. Clock tidak disinkronkan ke internet/NTP.
 
 - RallyTimer: `ws://<IP decoder>:81`, kirim `AUTH 99999`, tunggu `AUTH OK`, lalu
   kirim perintah ZRound. PIN salah dibalas `AUTH FAILED`; data tidak disiarkan ke
-  klien WebSocket sebelum autentikasi.
+  klien WebSocket sebelum autentikasi dan handshake mengambil sesi.
 - ZRound melalui TCP: port `5000`, protokol yang sama, tanpa autentikasi PIN.
 - PIN ini untuk pairing LAN dan bukan enkripsi; gunakan jaringan tepercaya.
 - Browser dapat memerlukan izin akses jaringan lokal. Pembatasan mixed content
@@ -67,8 +88,8 @@ Alamat 0x3C / 0x3D dideteksi saat boot. OLED yang tidak ditemukan tidak menghent
   payload lengkap dan waktu penerimaan dalam jendela 500 mikrodetik. RSSI
   yang tidak dapat dicocokkan ditampilkan `--`, tanpa menebak nilai sinyal.
 - Varian **USB + OLED + W5500** menampilkan IP (atau status DHCP),
-  `WS:81 Z:5000 P:99999`: WebSocket port 81, ZRound port 5000, PIN WebSocket 99999.
-- Varian **USB + OLED** menampilkan status USB, tanpa informasi Ethernet.
+  mode koneksi aktif, IP dan port WebSocket 81, serta PIN WebSocket 99999.
+- Varian **USB + OLED** menampilkan mode koneksi aktif dan jumlah deteksi, tanpa informasi Ethernet.
 
 Worker OLED memakai I2C 400 kHz, timeout transaksi 20 ms, dan jeda worker 50 ms
 setelah transfer. Antrean hanya satu snapshot: saat banyak transponder datang,
@@ -87,4 +108,4 @@ ketika melakukan validasi lintasan.
 Build dan tes software tidak menggantikan validasi hardware: uji boot, polaritas
 LED, suara buzzer, cakupan IR, DHCP, koneksi browser/TCP, dan OLED sebelum balapan.
 
-Pilihan firmware: **Decoder USB**, **Decoder USB + OLED**, dan **Decoder USB + OLED + W5500**. Pada varian lengkap, OLED menampilkan IP, WebSocket `:81`, ZRound `:5000`, PIN, ID terakhir, interval deteksi, dan RSSI. Varian USB + OLED menampilkan status USB, ID terakhir, interval deteksi, dan RSSI tanpa pesan DHCP.
+Pilihan firmware: **Decoder USB**, **Decoder USB + OLED**, dan **Decoder USB + OLED + W5500**. Pada varian lengkap, OLED menampilkan IP, WebSocket `:81`, ZRound `:5000`, PIN, ID terakhir, interval deteksi, dan RSSI. Varian USB/BLE + OLED menampilkan mode koneksi, ID terakhir, interval deteksi, dan RSSI tanpa pesan DHCP.
