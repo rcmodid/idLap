@@ -20,7 +20,7 @@ $ErrorActionPreference = "Stop"
 
 $profiles = @(
     @{ id = "c3_transponder"; name = "IDLap Transponder"; type = "transponder" },
-    @{ id = "c3_decoder_minimal"; name = "Decoder USB"; type = "decoder" },
+    @{ id = "c3_decoder_minimal"; name = "idLap USB Decoder Lite"; type = "decoder" },
     @{ id = "c3_decoder_oled"; name = "Decoder USB + OLED"; type = "decoder" },
     @{ id = "c3_decoder_lengkap"; name = "Decoder USB + OLED + W5500"; type = "decoder" }
 ) | Where-Object { $_.id -in $FirmwareProfiles }

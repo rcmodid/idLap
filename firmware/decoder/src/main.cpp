@@ -21,7 +21,9 @@
 #include <IdLapWaktu.h>
 #include <RadioNoise.h>
 #include <IdLapTransportSession.h>
+#if IDLAP_AKTIF_BLE
 #include <IdLapDecoderBluetooth.h>
+#endif
 #include <HWCDC.h>
 #include <IdLapHostLink.h>
 #if IDLAP_AKTIF_WS2812
@@ -200,10 +202,14 @@ void serviceRadioAck() {
 
 bool beginRadio() {
   WiFi.mode(WIFI_STA);
+#if IDLAP_AKTIF_BLE
   // ESP32-C3 coexistence aborts when Bluetooth is enabled while Wi-Fi
   // uses WIFI_PS_NONE. Keep the required minimum modem sleep setting.
   // The ESP-NOW station is not associated with an access point.
   const bool coexReady = esp_wifi_set_ps(WIFI_PS_MIN_MODEM) == ESP_OK;
+#else
+  const bool coexReady = esp_wifi_set_ps(WIFI_PS_NONE) == ESP_OK;
+#endif
   esp_wifi_set_channel(kRadioChannel, WIFI_SECOND_CHAN_NONE);
   if (esp_now_init() == ESP_OK) {
     esp_now_register_recv_cb(onReceive);
@@ -224,7 +230,9 @@ bool beginRadio() {
   // Keep the receiver powered for the lifetime of the gate, including when
   // disconnected from an access point. Do not set WIFI_PS_NONE: the BLE
   // coexistence driver requires modem sleep to remain logically enabled.
+#if IDLAP_AKTIF_BLE
   esp_wifi_force_wakeup_acquire();
+#endif
   return coexReady;
 }
 
@@ -256,7 +264,9 @@ void publishFrame(const char* frame) {
   const uint32_t session = idLapTransportSession.current();
   switch (IdLapTransportSession::mode(session)) {
     case IdLapTransport::Usb: serialFrame(frame); break;
+#if IDLAP_AKTIF_BLE
     case IdLapTransport::Bluetooth: idLapBluetoothPublish(frame, session); break;
+#endif
     case IdLapTransport::WebSocket:
     case IdLapTransport::Tcp: idLapNetworkPublish(frame, session); break;
     default: break;
@@ -282,7 +292,13 @@ void setup() {
   idLapRgbWrite(rgbStatus.color(millis(), IdLapTransport::None));
 #endif
   radioQueue = xQueueCreate(128, sizeof(IncomingPacket));
-  if (radioQueue != nullptr && beginRadio()) idLapBluetoothBegin();
+  if (radioQueue != nullptr) {
+#if IDLAP_AKTIF_BLE
+    if (beginRadio()) idLapBluetoothBegin();
+#else
+    beginRadio();
+#endif
+  }
   idLapNetworkBegin();
   idLapDisplayBegin();
 }

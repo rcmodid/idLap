@@ -1,6 +1,6 @@
 #include "IdLapDecoderBluetooth.h"
 
-#if defined(ARDUINO) && defined(IDLAP_PROFIL_DECODER)
+#if defined(ARDUINO) && defined(IDLAP_PROFIL_DECODER) && IDLAP_AKTIF_BLE
 #include <Arduino.h>
 #include <BLEDevice.h>
 #include <BLE2902.h>

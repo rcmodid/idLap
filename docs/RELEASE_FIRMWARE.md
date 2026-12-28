@@ -22,6 +22,10 @@ dapat dipaketkan lewat `-FirmwareProfiles c3_transponder` bila diperlukan.
 Untuk memilih profil lain, gunakan parameter array `-FirmwareProfiles` pada
 `scripts/Package-Release.ps1`. Publikasi decoder tidak menghapus rilis transponder.
 
+Jika versi tersebut sudah diterbitkan untuk profil lain, jalankan
+`scripts/publish_firmware.py` dengan `--append-profiles` untuk menambahkan
+profil baru tanpa menimpa binary dan ZIP yang telah diterbitkan.
+
 `boot_app0.bin` merupakan asset framework Arduino-ESP32, bukan output build
 per profil. Workflow mengambilnya dari paket PlatformIO lalu memasukkannya ke
 setiap paket firmware.

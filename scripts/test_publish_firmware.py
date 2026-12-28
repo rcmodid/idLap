@@ -87,6 +87,31 @@ class PublishTests(unittest.TestCase):
         self.assertEqual((self.output / 'releases.json').read_bytes(), original)
         self.assertNotEqual((self.output / 'v1.0.0' / binary.name).read_bytes(), binary.read_bytes())
 
+    def test_append_decoder_profile_preserves_existing_transponder_assets(self):
+        self.publish()
+        destination = self.output / 'v1.0.0'
+        previous = {p.name: p.read_bytes() for p in destination.glob('c3_transponder*')}
+        decoder_assets = self.root / 'decoder'
+        decoder_assets.mkdir()
+        profile = {**self.manifest['firmware'][0], 'id': 'c3_decoder_minimal', 'name': 'Decoder Lite', 'type': 'decoder',
+                   'parts': [{**part, 'asset': part['asset'].replace('c3_transponder', 'c3_decoder_minimal')} for part in self.manifest['firmware'][0]['parts']]}
+        (decoder_assets / 'manifest.json').write_text(json.dumps({**self.manifest, 'firmware': [profile]}))
+        for part in profile['parts']:
+            (decoder_assets / part['asset']).write_bytes(part['asset'].encode())
+        (decoder_assets / 'SHA256SUMS').write_text('\n'.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}' for p in decoder_assets.glob('*.bin')))
+        release = self.publisher.publish(decoder_assets, self.output, self.metadata, 'LuminixDevs/idlap-firmware', append_profiles=True)
+        combined = json.loads((destination / 'manifest.json').read_text())
+        self.assertEqual([p['id'] for p in combined['firmware']], ['c3_transponder', 'c3_decoder_minimal'])
+        self.assertIn('c3_decoder_minimal.zip', [a['name'] for a in release['assets']])
+        self.assertEqual({p.name: p.read_bytes() for p in destination.glob('c3_transponder*')}, previous)
+        self.assertEqual(len(json.loads((self.output / 'releases.json').read_text())), 1)
+        self.assertEqual(self.publisher.publish(decoder_assets, self.output, self.metadata, 'LuminixDevs/idlap-firmware', append_profiles=True), release)
+        binary = decoder_assets / 'c3_decoder_minimal-firmware.bin'
+        binary.write_bytes(b'changed decoder')
+        (decoder_assets / 'SHA256SUMS').write_text('\n'.join(f'{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}' for p in decoder_assets.glob('*.bin')))
+        with self.assertRaisesRegex(ValueError, 'immutable'):
+            self.publisher.publish(decoder_assets, self.output, self.metadata, 'LuminixDevs/idlap-firmware', append_profiles=True)
+
 
 if __name__ == '__main__':
     unittest.main()

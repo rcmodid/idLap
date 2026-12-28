@@ -20,7 +20,7 @@ atau modul driver dengan masukan aktif HIGH, bukan piezo pasif yang perlu nada P
 
 ## Varian firmware
 
-- `c3_decoder_minimal`: USB CDC native (19200 8N1) dan Bluetooth BLE.
+- `c3_decoder_minimal`: idLap USB Decoder Lite v1.1.8, USB CDC native (19200 8N1).
 - `c3_decoder_oled`: Decoder USB/BLE + OLED SSD1306 I2C 0,96 inci 128x64, tanpa Ethernet.
   OLED menampilkan logo idLap monokrom selama 1,5 detik saat boot.
   Mendukung satu WS2812 opsional pada **GPIO10 (DIN)**: merah redup berkedip (RGB 16,0,0) saat aplikasi
